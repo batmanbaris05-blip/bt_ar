@@ -1,0 +1,58 @@
+
+<!DOCTYPE html><html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>BT AR Izgara</title>
+<style>body{margin:0;background:#000;color:#fff;font:15px sans-serif;text-align:center}
+#ui{position:fixed;inset:0;display:flex;flex-direction:column;justify-content:space-between;padding:14px;box-sizing:border-box}
+.box{background:rgba(0,0,0,.6);border-radius:14px;padding:10px}
+button{font:bold 16px sans-serif;border:0;border-radius:30px;padding:14px 22px;margin:4px;background:#2a6ac0;color:#fff}
+#go{background:#28b84c}input{width:56px;font-size:16px;margin:4px;text-align:center}
+#msg{font-size:18px;font-weight:bold}</style></head><body>
+<div id="ui"><div class="box"><div style="color:#4db2ff;font-weight:bold">BT TEKNOLOJİ · AR IZGARA</div><div id="msg">Ayarları girip AR'ı başlatın</div></div>
+<div class="box"><div id="set">Hat sayısı <input id="nx" type="number" value="5" min="1" max="30"> Uzunluk (kare) <input id="ny" type="number" value="10" min="1" max="60"><br>Kare (cm) <input id="cm" type="number" value="30" min="10" max="100"></div>
+<button id="go">AR Başlat</button><button id="pt" hidden>Nokta Koy</button><button id="rs" hidden>Reset</button><button id="ex" hidden>Çıkış</button></div></div>
+<script>
+const $=i=>document.getElementById(i),msg=t=>$('msg').textContent=t;
+let ses,gl,ref,hitSrc,prog,buf,hit=null,A=null,G=null,seen=new Set(),ac,lastBeep=0;
+function beep(){if(!ac||performance.now()-lastBeep<600)return;lastBeep=performance.now();const o=ac.createOscillator(),g=ac.createGain();o.frequency.value=880;g.gain.value=.15;o.connect(g).connect(ac.destination);o.start();o.stop(ac.currentTime+.15)}
+function reset(){A=G=null;seen.clear();msg('Yere bakın, halka çıkınca BAŞLANGIÇ noktasını koyun')}
+function put(){if(!hit){msg('Zemin bulunamadı, telefonu yavaşça gezdirin');return}
+ if(!A){A={...hit};msg('Şimdi yürüme YÖNÜNDE ikinci noktayı koyun')}
+ else if(!G){let dx=hit.x-A.x,dz=hit.z-A.z,l=Math.hypot(dx,dz);if(l<.3){msg('İkinci nokta en az 30 cm ileride olmalı');return}
+  const v=(id,a,b)=>Math.min(b,Math.max(a,+$(id).value||a));
+  G={o:A,f:[dx/l,dz/l],r:[-dz/l,dx/l],nx:Math.round(v('nx',1,30)),ny:Math.round(v('ny',1,60)),s:v('cm',10,100)/100}}}
+function world(u,w,h){return[G.o.x+G.r[0]*u+G.f[0]*w,G.o.y+h,G.o.z+G.r[1]*u+G.f[1]*w]}
+function quad(u0,w0,u1,w1,col,h){const p=[world(u0,w0,h),world(u1,w0,h),world(u1,w1,h),world(u0,w0,h),world(u1,w1,h),world(u0,w1,h)];draw(p.flat(),col)}
+function draw(v,col){gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(v),gl.DYNAMIC_DRAW);gl.uniform4fv(gl.getUniformLocation(prog,'c'),col);gl.drawArrays(gl.TRIANGLES,0,v.length/3)}
+function ring(p,col){const v=[];for(let i=0;i<24;i++){const a=i/24*6.2832,b=(i+1)/24*6.2832,q=(t,r)=>[p.x+Math.cos(t)*r,p.y+.005,p.z+Math.sin(t)*r];v.push(...q(a,.05),...q(a,.08),...q(b,.08),...q(a,.05),...q(b,.08),...q(b,.05))}draw(v,col)}
+function track(cam){if(!G)return;const dx=cam.x-G.o.x,dz=cam.z-G.o.z,u=dx*G.r[0]+dz*G.r[1],w=dx*G.f[0]+dz*G.f[1];
+ const i=Math.floor(u/G.s),j=Math.floor(w/G.s);
+ if(i<0||j<0||i>=G.nx||j>=G.ny){msg('Izgara dışındasınız · '+seen.size+'/'+G.nx*G.ny);return}
+ const off=u-(i+.5)*G.s,lim=G.s*.3;
+ if(Math.abs(off)>lim){msg('HATTAN SAPMA: '+(off>0?'SOLA ◀':'SAĞA ▶')+' '+Math.round(Math.abs(off)*100)+' cm');beep()}
+ else{seen.add(i+','+j);msg('Hat '+(i+1)+' · Kare '+(j+1)+(i%2?' · dönüş yönü':' · gidiş yönü')+' · '+seen.size+'/'+G.nx*G.ny)}}
+function frame(t,f){ses.requestAnimationFrame(frame);const L=ses.renderState.baseLayer,pose=f.getViewerPose(ref);
+ gl.bindFramebuffer(gl.FRAMEBUFFER,L.framebuffer);gl.clearColor(0,0,0,0);gl.clear(gl.COLOR_BUFFER_BIT);
+ const h=f.getHitTestResults(hitSrc);hit=null;if(h.length){const p=h[0].getPose(ref).transform.position;hit={x:p.x,y:p.y,z:p.z}}
+ if(!pose)return;track(pose.transform.position);
+ for(const view of pose.views){const vp=L.getViewport(view);gl.viewport(vp.x,vp.y,vp.width,vp.height);
+  gl.uniformMatrix4fv(gl.getUniformLocation(prog,'p'),false,view.projectionMatrix);gl.uniformMatrix4fv(gl.getUniformLocation(prog,'v'),false,view.transform.inverse.matrix);
+  if(A&&!G)ring(A,[.2,1,.3,1]);if(!G){if(hit)ring(hit,[1,1,1,.9]);continue}
+  const W=G.nx*G.s,H=G.ny*G.s,t2=.006;
+  for(const k of seen){const[i,j]=k.split(',').map(Number);quad(i*G.s,j*G.s,(i+1)*G.s,(j+1)*G.s,[0,.8,.3,.35],.002)}
+  for(let i=0;i<=G.nx;i++)quad(i*G.s-t2,0,i*G.s+t2,H,[.3,.7,1,.9],.004);
+  for(let j=0;j<=G.ny;j++)quad(0,j*G.s-t2,W,j*G.s+t2,[.3,.7,1,.9],.004);
+  for(let i=0;i<G.nx;i++)quad((i+.5)*G.s-t2,0,(i+.5)*G.s+t2,H,[1,.85,0,.9],.006);
+  ring(G.o,[.2,1,.3,1])}}
+async function start(){try{
+ if(!navigator.xr||!await navigator.xr.isSessionSupported('immersive-ar')){msg('AR açılamıyor: sayfayı https adresinden Chrome ile açın');return}
+ ac=new AudioContext();
+ ses=await navigator.xr.requestSession('immersive-ar',{requiredFeatures:['hit-test','dom-overlay'],domOverlay:{root:$('ui')}});
+ gl=document.createElement('canvas').getContext('webgl',{xrCompatible:true,alpha:true});await gl.makeXRCompatible();
+ prog=gl.createProgram();for(const[ty,src]of[[gl.VERTEX_SHADER,'attribute vec3 a;uniform mat4 p,v;void main(){gl_Position=p*v*vec4(a,1.);}'],[gl.FRAGMENT_SHADER,'precision mediump float;uniform vec4 c;void main(){gl_FragColor=vec4(c.rgb*c.a,c.a);}']]){const s=gl.createShader(ty);gl.shaderSource(s,src);gl.compileShader(s);gl.attachShader(prog,s)}
+ gl.linkProgram(prog);gl.useProgram(prog);buf=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,buf);gl.enableVertexAttribArray(0);gl.vertexAttribPointer(0,3,gl.FLOAT,false,0,0);gl.enable(gl.BLEND);gl.blendFunc(gl.ONE,gl.ONE_MINUS_SRC_ALPHA);
+ ses.updateRenderState({baseLayer:new XRWebGLLayer(ses,gl)});ref=await ses.requestReferenceSpace('local');
+ hitSrc=await ses.requestHitTestSource({space:await ses.requestReferenceSpace('viewer')});
+ document.body.style.background='transparent';$('set').hidden=$('go').hidden=true;$('pt').hidden=$('rs').hidden=$('ex').hidden=false;
+ ses.onend=()=>location.reload();reset();ses.requestAnimationFrame(frame)
+}catch(e){msg('Hata: '+e.message);if(ses)ses.end().catch(()=>{})}}
+$('go').onclick=start;$('pt').onclick=put;$('rs').onclick=reset;$('ex').onclick=()=>ses.end();
+</script></body></html>
