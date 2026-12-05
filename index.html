@@ -1,29 +1,51 @@
 
 <!DOCTYPE html><html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>BT AR Izgara</title>
-<style>body{margin:0;background:#000;color:#fff;font:15px sans-serif;text-align:center}
+<style>body{margin:0;touch-action:none;user-select:none;background:#000;color:#fff;font:15px sans-serif;text-align:center}
 #ui{position:fixed;inset:0;display:flex;flex-direction:column;justify-content:space-between;padding:14px;box-sizing:border-box}
 .box{background:rgba(0,0,0,.6);border-radius:14px;padding:10px}
 button{font:bold 16px sans-serif;border:0;border-radius:30px;padding:14px 22px;margin:4px;background:#2a6ac0;color:#fff}
-#go{background:#28b84c}input{width:56px;font-size:16px;margin:4px;text-align:center}
+#go{background:#28b84c}.row{display:flex;align-items:center;justify-content:center;gap:6px}.row span{width:104px;text-align:left}.row b{width:76px;font-size:19px}.row button{width:52px;padding:10px 0;margin:3px;font-size:20px}.pre button{padding:9px 13px;font-size:14px;background:#444}#edit button{padding:11px 14px;font-size:14px;margin:3px}.on{background:#d08000!important}[hidden]{display:none!important}
 #msg{font-size:18px;font-weight:bold}</style></head><body>
 <div id="ui"><div class="box"><div style="color:#4db2ff;font-weight:bold">BT TEKNOLOJİ · AR IZGARA</div><div id="msg">Ayarları girip AR'ı başlatın</div></div>
-<div class="box"><div id="set">Hat sayısı <input id="nx" type="number" value="5" min="1" max="30"> Uzunluk (kare) <input id="ny" type="number" value="10" min="1" max="60"><br>Kare (cm) <input id="cm" type="number" value="30" min="10" max="100"></div>
-<button id="go">AR Başlat</button><button id="pt" hidden>Nokta Koy</button><button id="rs" hidden>Reset</button><button id="ex" hidden>Çıkış</button></div></div>
+<div><div class="box" id="set">
+<div class="row"><span>En</span><button data-k="en" data-d="-1">−</button><b id="v_en"></b><button data-k="en" data-d="1">+</button></div>
+<div class="row"><span>Boy</span><button data-k="boy" data-d="-1">−</button><b id="v_boy"></b><button data-k="boy" data-d="1">+</button></div>
+<div class="row"><span>Hat aralığı</span><button data-k="s" data-d="-1">−</button><b id="v_s"></b><button data-k="s" data-d="1">+</button></div>
+<div class="pre"><button data-p="2,3">2×3 m</button><button data-p="3,5">3×5 m</button><button data-p="5,5">5×5 m</button><button data-p="5,10">5×10 m</button></div></div>
+<div id="edit" class="box" hidden><button id="tl">⟲ Sola Döndür</button><button id="tr">Sağa Döndür ⟳</button></div>
+<button id="go">AR Başlat</button><button id="pt" hidden>Izgarayı Koy</button><button id="dr" hidden>Parmakla Çiz</button><button id="rs" hidden>Reset</button><button id="ex" hidden>Çıkış</button></div></div>
 <script>
 const $=i=>document.getElementById(i),msg=t=>$('msg').textContent=t;
-let ses,gl,ref,hitSrc,prog,buf,hit=null,A=null,G=null,seen=new Set(),ac,lastBeep=0;
+let ses,gl,ref,hitSrc,prog,buf,hit=null,G=null,seen=new Set(),ac,lastBeep=0,view=null,floor=null,draft=null,drawing=false;
+const S={en:3,boy:5,s:50},lim={en:[.5,20,.5],boy:[.5,30,.5],s:[20,100,10]};
+function show(){$('v_en').textContent=S.en+' m';$('v_boy').textContent=S.boy+' m';$('v_s').textContent=S.s+' cm'}
 function beep(){if(!ac||performance.now()-lastBeep<600)return;lastBeep=performance.now();const o=ac.createOscillator(),g=ac.createGain();o.frequency.value=880;g.gain.value=.15;o.connect(g).connect(ac.destination);o.start();o.stop(ac.currentTime+.15)}
-function reset(){A=G=null;seen.clear();msg('Yere bakın, halka çıkınca BAŞLANGIÇ noktasını koyun')}
-function put(){if(!hit){msg('Zemin bulunamadı, telefonu yavaşça gezdirin');return}
- if(!A){A={...hit};msg('Şimdi yürüme YÖNÜNDE ikinci noktayı koyun')}
- else if(!G){let dx=hit.x-A.x,dz=hit.z-A.z,l=Math.hypot(dx,dz);if(l<.3){msg('İkinci nokta en az 30 cm ileride olmalı');return}
-  const v=(id,a,b)=>Math.min(b,Math.max(a,+$(id).value||a));
-  G={o:A,f:[dx/l,dz/l],r:[-dz/l,dx/l],nx:Math.round(v('nx',1,30)),ny:Math.round(v('ny',1,60)),s:v('cm',10,100)/100}}}
+function drawMode(on){drawing=on;draft=null;$('dr').classList.toggle('on',on)}
+function reset(){G=null;seen.clear();drawMode(false);$('set').hidden=false;$('edit').hidden=true;$('pt').hidden=$('dr').hidden=false;msg('Ölçüyü seçin. Halkayı başlangıca getirip IZGARAYI KOY, ya da PARMAKLA ÇİZ')}
+function heading(){const m=view.transform.matrix;let x=-m[8]-m[4]*.3,z=-m[10]-m[6]*.3;const l=Math.hypot(x,z)||1;return[x/l,z/l]}
+function make(o,f,en,boy){const s=S.s/100;G={o,f,r:[-f[1],f[0]],s,en,boy,nx:Math.min(60,Math.max(1,Math.round(en/s))),ny:Math.min(100,Math.max(1,Math.round(boy/s)))};seen.clear()}
+function placed(){drawMode(false);$('pt').hidden=$('dr').hidden=true;$('edit').hidden=false;$('set').hidden=false;info()}
+function info(){msg('Izgara: '+(G.nx*G.s).toFixed(1)+' × '+(G.ny*G.s).toFixed(1)+' m · '+G.nx+' hat')}
+function put(){if(!hit||!view){msg('Zemin bulunamadı, telefonu yavaşça gezdirin');return}make({...hit},heading(),S.en,S.boy);placed()}
+function touchFloor(e){if(!view||floor===null)return null;const P=view.projectionMatrix,m=view.transform.matrix,c=view.transform.position;
+ const x=(e.clientX/innerWidth*2-1+P[8])/P[0],y=(1-e.clientY/innerHeight*2+P[9])/P[5],d=[0,1,2].map(i=>m[i]*x+m[4+i]*y-m[8+i]);
+ const t=(floor-c.y)/d[1];if(!(t>0)||t*Math.hypot(...d)>30)return null;return{x:c.x+d[0]*t,y:floor,z:c.z+d[2]*t}}
+function fromDrag(a,b,f){const r=[-f[1],f[0]],dx=b.x-a.x,dz=b.z-a.z,u=dx*r[0]+dz*r[1],w=dx*f[0]+dz*f[1],u0=Math.min(0,u),w0=Math.min(0,w);
+ make({x:a.x+r[0]*u0+f[0]*w0,y:a.y,z:a.z+r[1]*u0+f[1]*w0},f,Math.abs(u),Math.abs(w))}
+const ui=$('ui');
+ui.addEventListener('pointerdown',e=>{if(!drawing||e.target.closest('button,.box'))return;const p=touchFloor(e);if(!p){msg('Parmağınızı yerin göründüğü kısma koyun');return}draft={a:p,f:heading(),ok:false};ui.setPointerCapture(e.pointerId)});
+ui.addEventListener('pointermove',e=>{if(!draft)return;const p=touchFloor(e);if(!p||Math.hypot(p.x-draft.a.x,p.z-draft.a.z)<.3)return;fromDrag(draft.a,p,draft.f);draft.ok=true;info()});
+function endDrag(){if(!draft)return;if(draft.ok){S.en=+(G.nx*G.s).toFixed(1);S.boy=+(G.ny*G.s).toFixed(1);show();placed()}else{draft=null;msg('Daha uzun çizin: bir köşeden karşı köşeye sürükleyin')}}
+ui.addEventListener('pointerup',endDrag);ui.addEventListener('pointercancel',endDrag);
+function resize(){if(G){make(G.o,G.f,S.en,S.boy);info()}}
+function turn(deg){const a=deg*Math.PI/180,[x,z]=G.f;G.f=[x*Math.cos(a)-z*Math.sin(a),x*Math.sin(a)+z*Math.cos(a)];G.r=[-G.f[1],G.f[0]];seen.clear()}
+for(const b of document.querySelectorAll('[data-k]'))b.onclick=()=>{const k=b.dataset.k,[lo,hi,st]=lim[k];S[k]=+Math.min(hi,Math.max(lo,S[k]+st*b.dataset.d)).toFixed(1);show();resize()};
+for(const b of document.querySelectorAll('[data-p]'))b.onclick=()=>{[S.en,S.boy]=b.dataset.p.split(',').map(Number);show();resize()};
 function world(u,w,h){return[G.o.x+G.r[0]*u+G.f[0]*w,G.o.y+h,G.o.z+G.r[1]*u+G.f[1]*w]}
 function quad(u0,w0,u1,w1,col,h){const p=[world(u0,w0,h),world(u1,w0,h),world(u1,w1,h),world(u0,w0,h),world(u1,w1,h),world(u0,w1,h)];draw(p.flat(),col)}
 function draw(v,col){gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(v),gl.DYNAMIC_DRAW);gl.uniform4fv(gl.getUniformLocation(prog,'c'),col);gl.drawArrays(gl.TRIANGLES,0,v.length/3)}
 function ring(p,col){const v=[];for(let i=0;i<24;i++){const a=i/24*6.2832,b=(i+1)/24*6.2832,q=(t,r)=>[p.x+Math.cos(t)*r,p.y+.005,p.z+Math.sin(t)*r];v.push(...q(a,.05),...q(a,.08),...q(b,.08),...q(a,.05),...q(b,.08),...q(b,.05))}draw(v,col)}
-function track(cam){if(!G)return;const dx=cam.x-G.o.x,dz=cam.z-G.o.z,u=dx*G.r[0]+dz*G.r[1],w=dx*G.f[0]+dz*G.f[1];
+function track(cam){if(!G||draft)return;const dx=cam.x-G.o.x,dz=cam.z-G.o.z,u=dx*G.r[0]+dz*G.r[1],w=dx*G.f[0]+dz*G.f[1];
  const i=Math.floor(u/G.s),j=Math.floor(w/G.s);
  if(i<0||j<0||i>=G.nx||j>=G.ny){msg('Izgara dışındasınız · '+seen.size+'/'+G.nx*G.ny);return}
  const off=u-(i+.5)*G.s,lim=G.s*.3;
@@ -31,11 +53,11 @@ function track(cam){if(!G)return;const dx=cam.x-G.o.x,dz=cam.z-G.o.z,u=dx*G.r[0]
  else{seen.add(i+','+j);msg('Hat '+(i+1)+' · Kare '+(j+1)+(i%2?' · dönüş yönü':' · gidiş yönü')+' · '+seen.size+'/'+G.nx*G.ny)}}
 function frame(t,f){ses.requestAnimationFrame(frame);const L=ses.renderState.baseLayer,pose=f.getViewerPose(ref);
  gl.bindFramebuffer(gl.FRAMEBUFFER,L.framebuffer);gl.clearColor(0,0,0,0);gl.clear(gl.COLOR_BUFFER_BIT);
- const h=f.getHitTestResults(hitSrc);hit=null;if(h.length){const p=h[0].getPose(ref).transform.position;hit={x:p.x,y:p.y,z:p.z}}
- if(!pose)return;track(pose.transform.position);
+ const h=f.getHitTestResults(hitSrc);hit=null;if(h.length){const p=h[0].getPose(ref).transform.position;hit={x:p.x,y:p.y,z:p.z};floor=p.y}
+ if(!pose)return;view=pose.views[0];track(pose.transform.position);
  for(const view of pose.views){const vp=L.getViewport(view);gl.viewport(vp.x,vp.y,vp.width,vp.height);
   gl.uniformMatrix4fv(gl.getUniformLocation(prog,'p'),false,view.projectionMatrix);gl.uniformMatrix4fv(gl.getUniformLocation(prog,'v'),false,view.transform.inverse.matrix);
-  if(A&&!G)ring(A,[.2,1,.3,1]);if(!G){if(hit)ring(hit,[1,1,1,.9]);continue}
+  if(!G){if(hit)ring(hit,[1,1,1,.9]);continue}
   const W=G.nx*G.s,H=G.ny*G.s,t2=.006;
   for(const k of seen){const[i,j]=k.split(',').map(Number);quad(i*G.s,j*G.s,(i+1)*G.s,(j+1)*G.s,[0,.8,.3,.35],.002)}
   for(let i=0;i<=G.nx;i++)quad(i*G.s-t2,0,i*G.s+t2,H,[.3,.7,1,.9],.004);
@@ -51,8 +73,9 @@ async function start(){try{
  gl.linkProgram(prog);gl.useProgram(prog);buf=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,buf);gl.enableVertexAttribArray(0);gl.vertexAttribPointer(0,3,gl.FLOAT,false,0,0);gl.enable(gl.BLEND);gl.blendFunc(gl.ONE,gl.ONE_MINUS_SRC_ALPHA);
  ses.updateRenderState({baseLayer:new XRWebGLLayer(ses,gl)});ref=await ses.requestReferenceSpace('local');
  hitSrc=await ses.requestHitTestSource({space:await ses.requestReferenceSpace('viewer')});
- document.body.style.background='transparent';$('set').hidden=$('go').hidden=true;$('pt').hidden=$('rs').hidden=$('ex').hidden=false;
+ document.body.style.background='transparent';$('go').hidden=true;$('rs').hidden=$('ex').hidden=false;
  ses.onend=()=>location.reload();reset();ses.requestAnimationFrame(frame)
 }catch(e){msg('Hata: '+e.message);if(ses)ses.end().catch(()=>{})}}
-$('go').onclick=start;$('pt').onclick=put;$('rs').onclick=reset;$('ex').onclick=()=>ses.end();
+$('go').onclick=start;$('pt').onclick=put;$('dr').onclick=()=>{drawMode(!drawing);$('set').hidden=drawing;msg(drawing?'Yerde bir köşeden karşı köşeye parmağınızla sürükleyin':'Çizim kapatıldı')};$('rs').onclick=reset;$('ex').onclick=()=>ses.end();
+$('tl').onclick=()=>turn(-5);$('tr').onclick=()=>turn(5);show();
 </script></body></html>
