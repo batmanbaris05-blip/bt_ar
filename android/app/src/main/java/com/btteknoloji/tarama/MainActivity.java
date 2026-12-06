@@ -27,6 +27,14 @@ public class MainActivity extends Activity {
         TextView vt = new TextView(this); vt.setText("Sürüm " + ver); vt.setTextColor(0xFF8899AA); vt.setTextSize(15); vt.setGravity(Gravity.CENTER);
         root.addView(vt);
         setContentView(root);
+        CrashLog.install(this);
+        String err = CrashLog.readAndClear(this);
+        if (err != null) {
+            TextView et = new TextView(this); et.setText("Son hata (bunun fotoğrafını gönderin):\n" + err);
+            et.setTextColor(0xFFFF8080); et.setTextSize(11); et.setTextIsSelectable(true);
+            ScrollView sv = new ScrollView(this); sv.addView(et);
+            root.addView(sv, new LinearLayout.LayoutParams(-1, 0, 1f));
+        }
     }
     Button big(String text, int color, final Class<?> cls) {
         Button b = new Button(this);

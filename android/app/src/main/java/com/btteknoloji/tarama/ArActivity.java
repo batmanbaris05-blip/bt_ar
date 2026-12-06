@@ -93,7 +93,7 @@ public class ArActivity extends Activity implements SensorEventListener {
         gl.setOnTouchListener((v, e) -> {
             int a = e.getActionMasked();
             int k = a == MotionEvent.ACTION_DOWN ? 1 : a == MotionEvent.ACTION_MOVE ? 2 : (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) ? 3 : 0;
-            if (k > 0 && phase <= PLACED) touches.add(new float[]{k, e.getX(), e.getY()});
+            if (k > 0 && phase <= DRAG) touches.add(new float[]{k, e.getX(), e.getY()});
             return true;
         });
 
@@ -208,7 +208,7 @@ public class ArActivity extends Activity implements SensorEventListener {
         String c = null;
         if (word(t, "referans", "sıfırla", "sifirla", "kalibr", "toprak")) {
             c = "Referans"; startRef();
-        } else if (word(t, "yerleştir", "yerlestir", "reset", "temizle")) {
+        } else if (word(t, "yeniden") && word(t, "yerleştir", "yerlestir")) {
             c = "Yeniden yerleştir"; panel.setVisibility(View.GONE); cmdReset = true; say("Alan silindi, yeniden yerleştirin", false);
         } else if (word(t, "sonraki", "geç", "gec", "atla")) {
             c = "Sonraki hat"; if (phase == SCAN) cmdNext = true;
@@ -259,7 +259,7 @@ public class ArActivity extends Activity implements SensorEventListener {
         holdPlace = true;
         new AlertDialog.Builder(this).setTitle("Tarama ayarı: hat sayısı, aralık, uzunluk").setView(v)
                 .setOnDismissListener(x -> holdPlace = false)
-                .setPositiveButton("Tamam", (d, w) -> { nLanes = n[0]; spacing = s[0]; defLen = dl[0]; soundOn = cs.isChecked(); if (phase == PLACED) cmdReset = true; })
+                .setPositiveButton("Tamam", (d, w) -> { nLanes = n[0]; spacing = s[0]; defLen = dl[0]; soundOn = cs.isChecked(); })
                 .setNegativeButton("Vazgeç", null).show();
     }
     LinearLayout stepRow(TextView val, Runnable minus, Runnable plus) {
@@ -528,6 +528,14 @@ public class ArActivity extends Activity implements SensorEventListener {
         @Override public void onSurfaceChanged(GL10 g, int w, int h) { vw = w; vh = h; GLES20.glViewport(0, 0, w, h); vpChanged = true; }
 
         @Override public void onDrawFrame(GL10 g) {
+            try { frame(); }
+            catch (Throwable t) {
+                status = "Hata: " + t.getClass().getSimpleName() + " " + t.getMessage();
+                CrashLog.save(ArActivity.this, t);
+            }
+        }
+        long lastGood;
+        void frame() {
             GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT | GLES20.GL_DEPTH_BUFFER_BIT);
             Session s = session; if (s == null) return;
             if (!texSet) { s.setCameraTextureName(bgTex); texSet = true; }
@@ -544,7 +552,9 @@ public class ArActivity extends Activity implements SensorEventListener {
                 recordingNow = false; touches.clear();
                 trackSince = 0;
                 String why = reason(cam.getTrackingFailureReason());
-                status = (phase == SCAN ? "Takip kayboldu (kayıt durdu): " : "AR başlıyor: ") + why;
+                status = (phase == SCAN ? "Takip kayboldu (kayıt durdu): " : phase >= PLACED ? "Takip zayıf: " : "AR başlıyor: ") + why;
+                // kısa kayıplarda hatlar ekranda kalsın (yanıp sönmesin)
+                if (phase >= PLACED && phase != RESULT) { bn = 0; drawLanes(L, data); flush(); }
                 return;
             }
             cam.getViewMatrix(view, 0); cam.getProjectionMatrix(proj, 0, 0.05f, 80f);
@@ -557,7 +567,6 @@ public class ArActivity extends Activity implements SensorEventListener {
             camY = cam.getPose().ty(); lastEst = false;
             float[] touch; while ((touch = touches.poll()) != null) onTouch(fr, (int) touch[0], touch[1], touch[2]);
 
-            if (phase <= DRAG) drawPlanes();
             long now = SystemClock.elapsedRealtime();
             if (trackSince == 0) trackSince = now;
             if (phase == SEARCH) {
@@ -566,16 +575,8 @@ public class ArActivity extends Activity implements SensorEventListener {
                 if (p != null) reticle(p);
                 if (p != null && Float.isNaN(fy)) status = "Zemin tahmini: ekrana dokunup oku sürükleyin";
                 // Otomatik yerleştirme: zemin bulununca alan hemen önünüze konur
-                if (!Float.isNaN(fy)) {
-                    if (floorSince == 0) floorSince = now;
-                    status = "Zemin bulundu, alan konuyor…";
-                    if (!holdPlace && now - floorSince > 700 && now - resetAt > 1500) autoPlace(cam, fy, false);
-                } else {
-                    floorSince = 0;
-                    long left = 6000 - (now - trackSince);
-                    if (p == null) status = left > 0 ? "Zemin aranıyor… telefonu yere doğru tutup yavaşça gezdirin" : "Zemin tahmin ediliyor…";
-                    if (!holdPlace && left <= 0 && now - resetAt > 1500) autoPlace(cam, cam.getPose().ty() - 1.2f, true);
-                }
+                if (!Float.isNaN(fy)) status = "Başlangıca dokunun, parmağınızı yukarı sürükleyin";
+                else if (p == null) status = "Zemin aranıyor… telefonu yere doğru tutup yavaşça gezdirin";
             } else if (phase == DRAG) {
                 frameFromPoints(); L = dist2(P0, P1); shownLen = L;
                 status = "Bitiş noktasına sürükleyin, sonra bırakın";
@@ -584,7 +585,8 @@ public class ArActivity extends Activity implements SensorEventListener {
                 boolean aOk = anchor != null && anchor.getTrackingState() == TrackingState.TRACKING;
                 if (!aOk) {
                     recordingNow = false;
-                    if (phase == SCAN) status = "Alan takibi kayboldu: başlangıç bölgesine bakın";
+                    if (phase == SCAN) status = "Alan takibi zayıf: başlangıç bölgesine bakın";
+                    if (anchor != null && phase != RESULT) drawLanes(L, data);   // son bilinen yerde göster
                 } else {
                     if (estimated) {
                         float fy = floorHeight();
@@ -614,9 +616,6 @@ public class ArActivity extends Activity implements SensorEventListener {
 
         // ---------- dokunma: başlangıç + ok
         void onTouch(Frame fr, int a, float x, float y) {
-            if (a == 1 && phase == PLACED) {   // yerleşmiş alanı elle yeniden koy
-                if (anchor != null) anchor.detach(); anchor = null; phase = SEARCH;
-            }
             if (a == 1 && phase == SEARCH) {
                 float[] p = floorAt(fr, x, y);
                 if (p == null) { ui.post(() -> toast("Zemin bulunamadı. Telefonu yere doğru tutup gezdirin")); return; }
