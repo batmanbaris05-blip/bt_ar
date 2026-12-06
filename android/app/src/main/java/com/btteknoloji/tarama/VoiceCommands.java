@@ -2,6 +2,8 @@ package com.btteknoloji.tarama;
 
 import android.content.Context;
 import android.content.Intent;
+import android.media.AudioManager;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -17,7 +19,8 @@ public class VoiceCommands implements RecognitionListener {
     public interface Listener { void onHeard(String text); boolean isTalking(); }
 
     final Context ctx; final Listener lis; final Handler h = new Handler(Looper.getMainLooper());
-    SpeechRecognizer sr; boolean on; long mutedUntil;
+    SpeechRecognizer sr; boolean on, onDevice, muted; long mutedUntil;
+    AudioManager am;
 
     public VoiceCommands(Context c, Listener l) { ctx = c; lis = l; }
 
@@ -27,12 +30,33 @@ public class VoiceCommands implements RecognitionListener {
     public void start() {
         if (on) return;
         on = true;
-        if (sr == null) { sr = SpeechRecognizer.createSpeechRecognizer(ctx); sr.setRecognitionListener(this); }
+        am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
+        muteSystem(true);   // tanıma başlarken çıkan "tık" sesleri sistem/bildirim kanalından gelir
+        if (sr == null) create(Build.VERSION.SDK_INT >= 33 && SpeechRecognizer.isOnDeviceRecognitionAvailable(ctx));
         listen();
+    }
+    /** Cihaz içi tanıyıcı (sessiz, internetsiz) varsa onu kullan */
+    void create(boolean device) {
+        if (sr != null) { try { sr.destroy(); } catch (Exception ignored) {} }
+        onDevice = device;
+        sr = device && Build.VERSION.SDK_INT >= 31 ? SpeechRecognizer.createOnDeviceSpeechRecognizer(ctx) : SpeechRecognizer.createSpeechRecognizer(ctx);
+        sr.setRecognitionListener(this);
     }
     public void stop() {
         on = false; h.removeCallbacksAndMessages(null);
         if (sr != null) { try { sr.cancel(); sr.destroy(); } catch (Exception ignored) {} sr = null; }
+        muteSystem(false); muteMusic(false);
+    }
+    void muteSystem(boolean m) {
+        if (am == null || muted == m) return; muted = m;
+        int d = m ? AudioManager.ADJUST_MUTE : AudioManager.ADJUST_UNMUTE;
+        try { am.adjustStreamVolume(AudioManager.STREAM_SYSTEM, d, 0); } catch (Exception ignored) {}
+        try { am.adjustStreamVolume(AudioManager.STREAM_NOTIFICATION, d, 0); } catch (Exception ignored) {}
+    }
+    boolean musicMuted;
+    void muteMusic(boolean m) {
+        if (am == null || musicMuted == m) return; musicMuted = m;
+        try { am.adjustStreamVolume(AudioManager.STREAM_MUSIC, m ? AudioManager.ADJUST_MUTE : AudioManager.ADJUST_UNMUTE, 0); } catch (Exception ignored) {}
     }
     /** Uygulama konuşurken duyulanlar komut sayılmaz. */
     public void muteFor(long ms) { mutedUntil = System.currentTimeMillis() + ms; }
@@ -44,11 +68,16 @@ public class VoiceCommands implements RecognitionListener {
         i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "tr-TR");
         i.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3);
         i.putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true);
-        try { sr.startListening(i); } catch (Exception e) { again(1500); }
+        i.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1500);
+        // bazı telefonlar başlama sesini müzik kanalından çalar: başlarken kısa süre kıs (uygulama konuşmuyorsa)
+        if (!onDevice && !lis.isTalking()) muteMusic(true);
+        try { sr.startListening(i); } catch (Exception e) { muteMusic(false); again(1500); }
+        h.postDelayed(() -> muteMusic(false), 700);
     }
     void again(long ms) { h.removeCallbacksAndMessages(null); h.postDelayed(this::listen, ms); }
 
     @Override public void onResults(Bundle b) {
+        muteMusic(false);
         ArrayList<String> r = b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
         boolean muted = System.currentTimeMillis() < mutedUntil || lis.isTalking();
         if (r != null && !r.isEmpty() && !muted) {
@@ -59,9 +88,12 @@ public class VoiceCommands implements RecognitionListener {
         again(250);
     }
     @Override public void onError(int e) {
+        muteMusic(false);
+        // cihaz içi Türkçe yoksa normal tanıyıcıya geç
+        if (onDevice && (e == 12 || e == 13 || e == SpeechRecognizer.ERROR_CLIENT)) { create(false); again(500); return; }
         again(e == SpeechRecognizer.ERROR_RECOGNIZER_BUSY || e == SpeechRecognizer.ERROR_CLIENT ? 1200 : 300);
     }
-    @Override public void onReadyForSpeech(Bundle b) {}
+    @Override public void onReadyForSpeech(Bundle b) { h.postDelayed(() -> muteMusic(false), 150); }
     @Override public void onBeginningOfSpeech() {}
     @Override public void onRmsChanged(float v) {}
     @Override public void onBufferReceived(byte[] b) {}

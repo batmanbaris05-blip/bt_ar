@@ -63,7 +63,8 @@ public class ArActivity extends Activity implements SensorEventListener {
     TextToSpeech tts; boolean ttsOk;
     // ---- tarama durumu (GL iş parçacığı yazar, arayüz okur)
     volatile int phase = SEARCH, lane = 0; volatile boolean waitRing = true, paused = false;
-    volatile String status = "Telefonu yavaşça gezdirin"; volatile float shownLen = 0;
+    volatile String status = "Telefonu yavaşça gezdirin", dbg = "";
+    TextView dbgTxt; volatile float shownLen = 0;
     volatile ScanData data;
     // ---- komutlar
     volatile boolean cmdReset, cmdStart, cmdNext, cmdSnap;
@@ -118,6 +119,9 @@ public class ArActivity extends Activity implements SensorEventListener {
         seg.addView(segL); seg.addView(segR);
         LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(-2, -2); slp.gravity = Gravity.CENTER_HORIZONTAL; slp.topMargin = dp(12);
         top.addView(seg, slp);
+        dbgTxt = Ui.text(this, "", 11, 0xCCFFFFFF, false); dbgTxt.setShadowLayer(3, 0, 0, Color.BLACK);
+        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(-2, -2); dlp.gravity = Gravity.CENTER_HORIZONTAL; dlp.topMargin = dp(6);
+        top.addView(dbgTxt, dlp);
         heardTxt = Ui.pillText(this, "", 0xCC201813, Ui.GOLD, 0); heardTxt.setTextSize(14); heardTxt.setVisibility(View.GONE);
         LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(-2, -2); hlp.gravity = Gravity.CENTER_HORIZONTAL; hlp.topMargin = dp(10);
         top.addView(heardTxt, hlp);
@@ -317,6 +321,7 @@ public class ArActivity extends Activity implements SensorEventListener {
             setT(lenTxt, shownLen > 0 && ph >= DRAG ? f("%.2f m", shownLen) : "");
         }
         int n = ph >= SCAN && data != null ? data.nLanes : nLanes;
+        setT(dbgTxt, dbg);
         setT(pillHat, f("Hat %d / %d", Math.min(n, lane + 1), n) + (ph <= PLACED ? "  ›" : ""));
         replaceBtn.setVisibility(ph == PLACED ? View.VISIBLE : View.GONE);
         boolean ready = ph == PLACED && !refCollecting;
@@ -534,7 +539,9 @@ public class ArActivity extends Activity implements SensorEventListener {
                 CrashLog.save(ArActivity.this, t);
             }
         }
-        long lastGood;
+        long lastGood, lastCamOk, fpsT0; int frames, fps;
+        String trName(TrackingState t) { return t == TrackingState.TRACKING ? "TAKİP" : t == TrackingState.PAUSED ? "BEKLİYOR" : "DURDU"; }
+        int planeCount() { int n = 0; for (Plane pl : session.getAllTrackables(Plane.class)) if (pl.getTrackingState() == TrackingState.TRACKING && pl.getSubsumedBy() == null) n++; return n; }
         void frame() {
             GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT | GLES20.GL_DEPTH_BUFFER_BIT);
             Session s = session; if (s == null) return;
@@ -548,6 +555,15 @@ public class ArActivity extends Activity implements SensorEventListener {
             if (cmdReset) { cmdReset = false; reset(); }
             com.google.ar.core.Camera cam = fr.getCamera();
             boolean camOk = cam.getTrackingState() == TrackingState.TRACKING;
+            long tnow = SystemClock.elapsedRealtime();
+            frames++; if (tnow - fpsT0 >= 1000) { fps = frames; frames = 0; fpsT0 = tnow; }
+            dbg = "AR " + trName(cam.getTrackingState()) + " · çapa " + (anchor == null ? "-" : trName(anchor.getTrackingState()))
+                    + " · düzlem " + planeCount() + " · " + fps + " fps";
+            if (camOk) lastCamOk = tnow;
+            if (!camOk && phase >= PLACED && phase != RESULT && tnow - lastCamOk < 500 && anchor != null) {
+                // çok kısa kopmalarda son görüntüyle çiz (yanıp sönmesin)
+                bn = 0; drawLanes(L, data); flush(); return;
+            }
             if (!camOk) {
                 recordingNow = false; touches.clear();
                 trackSince = 0;
@@ -580,7 +596,7 @@ public class ArActivity extends Activity implements SensorEventListener {
                 status = "Bitiş noktasına sürükleyin, sonra bırakın";
                 drawLanes(L, null);
             } else {
-                boolean aOk = anchor != null && anchor.getTrackingState() == TrackingState.TRACKING;
+                boolean aOk = anchor != null && anchor.getTrackingState() != TrackingState.STOPPED;
                 if (!aOk) {
                     recordingNow = false;
                     if (phase == SCAN) status = "Alan takibi zayıf: başlangıç bölgesine bakın";
