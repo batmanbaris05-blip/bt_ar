@@ -57,6 +57,7 @@ public class ArActivity extends Activity implements SensorEventListener {
     // ---- manyetik
     SensorManager sm; Sensor mag;
     volatile float smooth, total, base = Float.NaN, noise = 0; volatile boolean has; volatile long lastRead;
+    volatile boolean holdPlace = true, atRing; volatile long calibAt, ringAt;
     volatile boolean refCollecting; final java.util.ArrayList<Float> refList = new java.util.ArrayList<>(); long refT0, refShowUntil;
     volatile boolean soundOn = true, recordingNow = false; long lastTick = 0, lastWarn = 0, lastSay = 0;
     TextToSpeech tts; boolean ttsOk;
@@ -182,6 +183,7 @@ public class ArActivity extends Activity implements SensorEventListener {
             public boolean isTalking() { return tts != null && tts.isSpeaking(); }
         });
         ui.post(uiTick);
+        ui.post(this::settings);
     }
 
     // ---- sesli komut
@@ -246,16 +248,18 @@ public class ArActivity extends Activity implements SensorEventListener {
         LinearLayout v = new LinearLayout(this); v.setOrientation(LinearLayout.VERTICAL); v.setPadding(dp(20), dp(16), dp(20), dp(8));
         final int[] n = {nLanes}; final float[] s = {spacing}, dl = {defLen};
         TextView tn = Ui.text(this, "", 22, Color.BLACK, true), ts = Ui.text(this, "", 22, Color.BLACK, true), tl = Ui.text(this, "", 20, Color.BLACK, true);
-        Runnable upd = () -> { tn.setText(n[0] + " hat"); ts.setText(Math.round(s[0] * 100) + " cm aralık"); tl.setText(f("%.0f m boy (dokununca)", dl[0])); };
+        Runnable upd = () -> { tn.setText(n[0] + " hat"); ts.setText(Math.round(s[0] * 100) + " cm aralık"); tl.setText(f("%.0f m uzunluk", dl[0])); };
         v.addView(stepRow(tn, () -> { n[0] = Math.max(2, n[0] - 1); upd.run(); }, () -> { n[0] = Math.min(10, n[0] + 1); upd.run(); }));
         v.addView(stepRow(ts, () -> { s[0] = Math.max(0.25f, s[0] - 0.25f); upd.run(); }, () -> { s[0] = Math.min(1f, s[0] + 0.25f); upd.run(); }));
         v.addView(stepRow(tl, () -> { dl[0] = Math.max(1, dl[0] - 1); upd.run(); }, () -> { dl[0] = Math.min(20, dl[0] + 1); upd.run(); }));
         CheckBox cs = new CheckBox(this); cs.setText("Sesli rehber ve bip"); cs.setChecked(soundOn); cs.setTextSize(18); v.addView(cs);
-        TextView hint = Ui.text(this, "Ekrana kısa dokunursanız bu boyda alan konur; sürüklerseniz boyu siz belirlersiniz. Hat aralığı küçüldükçe çözünürlük artar. Telefon sensörü için 25–50 cm önerilir.", 14, 0xFF555555, false);
+        TextView hint = Ui.text(this, "Tamam deyince telefonu yere tutun; zemin bulununca oklar önünüze konur. Her hattın başında \"kalibrasyon\" deyin, sonuna kadar yavaş yürüyün, bip sesinde başa dönün. Elle koymak için ekrana dokunup sürükleyin.", 14, 0xFF555555, false);
         hint.setPadding(0, dp(10), 0, 0); v.addView(hint);
         upd.run();
-        new AlertDialog.Builder(this).setTitle("Hat ayarı").setView(v)
-                .setPositiveButton("Tamam", (d, w) -> { nLanes = n[0]; spacing = s[0]; defLen = dl[0]; soundOn = cs.isChecked(); })
+        holdPlace = true;
+        new AlertDialog.Builder(this).setTitle("Tarama ayarı: hat sayısı, aralık, uzunluk").setView(v)
+                .setOnDismissListener(x -> holdPlace = false)
+                .setPositiveButton("Tamam", (d, w) -> { nLanes = n[0]; spacing = s[0]; defLen = dl[0]; soundOn = cs.isChecked(); if (phase == PLACED) cmdReset = true; })
                 .setNegativeButton("Vazgeç", null).show();
     }
     LinearLayout stepRow(TextView val, Runnable minus, Runnable plus) {
@@ -271,7 +275,6 @@ public class ArActivity extends Activity implements SensorEventListener {
         switch (phase) {
             case SEARCH: case DRAG: toast("Önce başlangıç noktasına dokunup oku sürükleyin"); break;
             case PLACED:
-                if (Float.isNaN(base)) { toast("Önce zemin referansını ayarlayın (hedef düğmesi)"); return; }
                 cmdStart = true; break;
             case SCAN: paused = !paused; say(paused ? "Duraklatıldı" : "Devam", false); break;
             case RESULT: showPanel(); break;
@@ -280,7 +283,7 @@ public class ArActivity extends Activity implements SensorEventListener {
 
     // ---- zemin referansı
     void startRef() {
-        if (phase == SCAN && !paused) { toast("Tarama sırasında referans değiştirilmez"); return; }
+        if (phase == SCAN && !waitRing && !paused) { toast("Yürürken kalibrasyon yapılmaz; hat başında yapın"); return; }
         if (mag == null || !has || SystemClock.elapsedRealtime() - lastRead > 1000) { toast("Manyetik sensör verisi yok"); return; }
         synchronized (refList) { refList.clear(); }
         refT0 = SystemClock.elapsedRealtime(); refCollecting = true;
@@ -294,7 +297,9 @@ public class ArActivity extends Activity implements SensorEventListener {
         if (n < 10) { refView.setVisibility(View.GONE); toast("Yeterli ölçüm alınamadı, tekrar deneyin"); return; }
         float m = s / n; base = m; noise = (float) Math.sqrt(Math.max(0, s2 / n - m * m));
         refView.mode = 2; refView.value = m; refView.noise = noise; refShowUntil = SystemClock.elapsedRealtime() + 2500;
-        say("Toprak ayarı hazır");
+        calibAt = SystemClock.elapsedRealtime();
+        if (phase == SCAN && waitRing && atRing) { Beeper.tone(1200, 150); say("Kalibrasyon tamam. Yavaşça yürüyün"); }
+        else say("Kalibrasyon tamam");
     }
 
     // ---- arayüz döngüsü
@@ -304,7 +309,7 @@ public class ArActivity extends Activity implements SensorEventListener {
         else if (refView.mode == 2 && now > refShowUntil) { refView.mode = 0; refView.setVisibility(View.GONE); }
         int ph = phase;
         String s = status;
-        if (ph == PLACED) s = refCollecting ? "Zemin ölçülüyor" : Float.isNaN(base) ? "Zemin referansı ayarla" : "Toprak Ayarı Hazır";
+        if (ph == PLACED) s = refCollecting ? "Kalibrasyon yapılıyor" : "1. hattın başındaki halkaya gidin";
         if (mag == null && ph >= PLACED) s = "Bu telefonda manyetik sensör yok";
         if (now - lastTextUpd > 300 || !s.startsWith(lastStatusHead(statusTxt))) {
             lastTextUpd = now;
@@ -314,7 +319,7 @@ public class ArActivity extends Activity implements SensorEventListener {
         int n = ph >= SCAN && data != null ? data.nLanes : nLanes;
         setT(pillHat, f("Hat %d / %d", Math.min(n, lane + 1), n) + (ph <= PLACED ? "  ›" : ""));
         replaceBtn.setVisibility(ph == PLACED ? View.VISIBLE : View.GONE);
-        boolean ready = ph == PLACED && !Float.isNaN(base) && !refCollecting;
+        boolean ready = ph == PLACED && !refCollecting;
         btnStart.setFilled(ready || ph == RESULT);
         btnStart.setIcon(ph == SCAN && !paused ? Ui.RoundButton.PAUSE : Ui.RoundButton.PLAY);
         setT(startLbl, ph == SCAN ? (paused ? "Devam" : "Duraklat") : ph == RESULT ? "Analiz" : "Başlat");
@@ -562,12 +567,12 @@ public class ArActivity extends Activity implements SensorEventListener {
                 if (!Float.isNaN(fy)) {
                     if (floorSince == 0) floorSince = now;
                     status = "Zemin bulundu, alan konuyor…";
-                    if (now - floorSince > 700 && now - resetAt > 1500) autoPlace(cam, fy, false);
+                    if (!holdPlace && now - floorSince > 700 && now - resetAt > 1500) autoPlace(cam, fy, false);
                 } else {
                     floorSince = 0;
                     long left = 6000 - (now - trackSince);
                     status = left > 0 ? "Zemin aranıyor… telefonu yere doğru tutup yavaşça gezdirin" : "Zemin tahmin ediliyor…";
-                    if (left <= 0 && now - resetAt > 1500) autoPlace(cam, cam.getPose().ty() - 1.2f, true);
+                    if (!holdPlace && left <= 0 && now - resetAt > 1500) autoPlace(cam, cam.getPose().ty() - 1.2f, true);
                 }
             } else if (phase == DRAG) {
                 frameFromPoints(); L = dist2(P0, P1); shownLen = L;
@@ -589,6 +594,11 @@ public class ArActivity extends Activity implements SensorEventListener {
                     }
                     frameFromAnchor();
                     if (cmdStart) { cmdStart = false; startScan(); }
+                    if (phase == PLACED) {
+                        float[] c = cam.getPose().getTranslation();
+                        float rx = c[0] - O[0], rz = c[2] - O[2];
+                        if (Math.hypot(rx * Rt[0] + rz * Rt[2], rx * D[0] + rz * D[2]) < 0.35f) startScan();
+                    }
                     if (phase == SCAN) {
                         if (cmdNext) { cmdNext = false; laneDone(true); }
                         if (phase == SCAN) track(cam);
@@ -641,7 +651,7 @@ public class ArActivity extends Activity implements SensorEventListener {
             smoothInit = false;
             L = Math.round(len * 100) / 100f; shownLen = L;
             phase = PLACED; lane = 0;
-            ui.post(() -> { tone(1000, 80); say("Alan hazır. Zemin referansı alın", false); });
+            ui.post(() -> { tone(1000, 80); say("Hatlar hazır. Birinci hattın başına gidin", false); });
             return true;
         }
         /** Önünüze otomatik alan: başlangıç ayağınızın 40 cm önü, yön baktığınız yer */
@@ -742,8 +752,7 @@ public class ArActivity extends Activity implements SensorEventListener {
         void startScan() {
             ScanData d = new ScanData(nLanes, spacing, L, side);
             d.base = base; d.noise = noise;
-            data = d; lane = 0; waitRing = true; paused = false; phase = SCAN;
-            ui.post(() -> say("Birinci hattın başındaki halkaya gidin"));
+            data = d; lane = 0; waitRing = true; atRing = false; paused = false; phase = SCAN;
         }
 
         void track(com.google.ar.core.Camera cam) {
@@ -756,10 +765,20 @@ public class ArActivity extends Activity implements SensorEventListener {
             if (waitRing) {
                 recordingNow = false;
                 float dist = (float) Math.hypot(u - ui0, w);
-                if (dist < 0.3f) {
-                    waitRing = false; final int ln = lane + 1;
-                    ui.post(() -> { tone(1200, 150); vib(80); say("Hat " + ln + ", yürüyün"); });
-                } else status = f("Hat %d: başlangıç halkasına gidin · %.1f m", lane + 1, dist);
+                long now = SystemClock.elapsedRealtime();
+                if (dist < 0.35f) {
+                    final int ln = lane + 1;
+                    if (!atRing) {
+                        atRing = true; ringAt = now;
+                        ui.post(() -> { tone(900, 100); vib(80); say("Hat " + ln + " başındasınız. Kalibrasyon deyin"); });
+                    }
+                    if (calibAt > ringAt) {
+                        waitRing = false; atRing = false;
+                    } else status = refCollecting ? "Kalibrasyon yapılıyor… sabit durun" : f("Hat %d başı: \"kalibrasyon\" deyin ya da ◎ düğmesine basın", ln);
+                } else {
+                    if (dist > 0.5f) atRing = false;
+                    status = f("Hat %d: başlangıç halkasına gidin · %.1f m", lane + 1, dist);
+                }
                 return;
             }
             float off = u - ui0, tol = Math.max(0.2f, spacing * 0.6f);
@@ -824,12 +843,6 @@ public class ArActivity extends Activity implements SensorEventListener {
         void drawLanes(float len, ScanData d) {
             int n = d != null ? d.nLanes : nLanes;
             float hw = 0.045f;
-            // alan ve 50 cm'lik kareler
-            float W = n * spacing, uMin = side > 0 ? -spacing / 2 : -(W - spacing / 2);
-            quadUV(uMin, 0, uMin + W, len, .001f, 1, 1, 1, .07f);
-            for (int k = 0; k * 0.5f <= len + 1e-3f; k++) { float w = Math.min(len, k * 0.5f); quadUV(uMin, w - .004f, uMin + W, w + .004f, .0015f, 1, 1, 1, .35f); }
-            quadUV(uMin, len - .004f, uMin + W, len + .004f, .0015f, 1, 1, 1, .5f);
-            for (int k = 0; k <= n; k++) { float x = uMin + W * k / n; quadUV(x - .004f, 0, x + .004f, len, .0015f, 1, 1, 1, .35f); }
             for (int i = 0; i < n; i++) {
                 float u = laneU(i);
                 strip(u, 0, len, hw + .012f, .002f, 0.08f, 0.08f, 0.08f, .75f);
@@ -894,7 +907,7 @@ public class ArActivity extends Activity implements SensorEventListener {
             vx(u0, w0, h, r, g, b, a); vx(u1, w1, h, r, g, b, a); vx(u0, w1, h, r, g, b, a);
         }
         void arrow(float u, float w, float h, float r, float g, float b, float a) {
-            vx(u - .1f, w - .06f, h, r, g, b, a); vx(u + .1f, w - .06f, h, r, g, b, a); vx(u, w + .1f, h, r, g, b, a);
+            vx(u - .13f, w - .02f, h, r, g, b, a); vx(u + .13f, w - .02f, h, r, g, b, a); vx(u, w + .2f, h, r, g, b, a);
         }
         void ring(float u, float w, float r0, float r1, float h, float r, float g, float b, float a) {
             for (int i = 0; i < 28; i++) {
