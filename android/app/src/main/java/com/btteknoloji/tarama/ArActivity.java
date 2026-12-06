@@ -554,6 +554,7 @@ public class ArActivity extends Activity implements SensorEventListener {
 
             Pose dop = cam.getDisplayOrientedPose(); float[] zz = dop.getZAxis(), yy = dop.getYAxis();
             camFwd[0] = -zz[0] + yy[0]; camFwd[2] = -zz[2] + yy[2];
+            camY = cam.getPose().ty(); lastEst = false;
             float[] touch; while ((touch = touches.poll()) != null) onTouch(fr, (int) touch[0], touch[1], touch[2]);
 
             if (phase <= DRAG) drawPlanes();
@@ -563,6 +564,7 @@ public class ArActivity extends Activity implements SensorEventListener {
                 float[] p = floorAt(fr, vw / 2f, vh / 2f);
                 float fy = floorHeight();
                 if (p != null) reticle(p);
+                if (p != null && Float.isNaN(fy)) status = "Zemin tahmini: ekrana dokunup oku sürükleyin";
                 // Otomatik yerleştirme: zemin bulununca alan hemen önünüze konur
                 if (!Float.isNaN(fy)) {
                     if (floorSince == 0) floorSince = now;
@@ -571,7 +573,7 @@ public class ArActivity extends Activity implements SensorEventListener {
                 } else {
                     floorSince = 0;
                     long left = 6000 - (now - trackSince);
-                    status = left > 0 ? "Zemin aranıyor… telefonu yere doğru tutup yavaşça gezdirin" : "Zemin tahmin ediliyor…";
+                    if (p == null) status = left > 0 ? "Zemin aranıyor… telefonu yere doğru tutup yavaşça gezdirin" : "Zemin tahmin ediliyor…";
                     if (!holdPlace && left <= 0 && now - resetAt > 1500) autoPlace(cam, cam.getPose().ty() - 1.2f, true);
                 }
             } else if (phase == DRAG) {
@@ -618,7 +620,7 @@ public class ArActivity extends Activity implements SensorEventListener {
             if (a == 1 && phase == SEARCH) {
                 float[] p = floorAt(fr, x, y);
                 if (p == null) { ui.post(() -> toast("Zemin bulunamadı. Telefonu yere doğru tutup gezdirin")); return; }
-                System.arraycopy(p, 0, P0, 0, 3); System.arraycopy(p, 0, P1, 0, 3); floorY = p[1];
+                System.arraycopy(p, 0, P0, 0, 3); System.arraycopy(p, 0, P1, 0, 3); floorY = p[1]; startEst = lastEst;
                 phase = DRAG;
             } else if (a == 2 && phase == DRAG) {
                 float[] p = rayFloor(x, y, floorY);
@@ -633,12 +635,12 @@ public class ArActivity extends Activity implements SensorEventListener {
                     len = defLen;
                 } else if (len < 0.5f) { phase = SEARCH; shownLen = 0; ui.post(() -> toast("Ok çok kısa. Kısa dokunun ya da en az 50 cm sürükleyin")); return; }
                 frameFromPoints();
-                estimated = false;
+                estimated = startEst;
                 makeAnchor(len);
             }
         }
 
-        long trackSince, floorSince, resetAt; boolean estimated;
+        long trackSince, floorSince, resetAt; boolean estimated, lastEst, startEst; float camY;
         /** Anchor'ı P0 ve D yönüne göre kur, alanı PLACED yap */
         boolean makeAnchor(float len) {
             double th = Math.atan2(-D[0], -D[2]);
@@ -689,7 +691,7 @@ public class ArActivity extends Activity implements SensorEventListener {
                 if (t instanceof Plane) {
                     Plane pl = (Plane) t;
                     if (pl.getType() == Plane.Type.HORIZONTAL_UPWARD_FACING && pl.getTrackingState() == TrackingState.TRACKING && pl.getSubsumedBy() == null) {
-                        hitPlane = pl; return h.getHitPose().getTranslation();
+                        hitPlane = pl; lastEst = false; return h.getHitPose().getTranslation();
                     }
                 }
             }
@@ -699,7 +701,11 @@ public class ArActivity extends Activity implements SensorEventListener {
                 float ar = pl.getExtentX() * pl.getExtentZ();
                 if (ar > area) { area = ar; best = pl; }
             }
-            if (best == null) return null;
+            if (best == null) {
+                // düzlem yoksa: zemin telefonun ~1,2 m altında varsayılır (sonra gerçek zemine düzeltilir)
+                float[] p = rayFloor(x, y, camY - 1.2f);
+                lastEst = p != null; return p;
+            }
             float[] p = rayFloor(x, y, best.getCenterPose().ty());
             if (p != null) hitPlane = best;
             return p;
@@ -837,12 +843,12 @@ public class ArActivity extends Activity implements SensorEventListener {
             float k = (!retInit || jump > 0.6f) ? 1f : 0.2f; retInit = true;
             for (int i = 0; i < 3; i++) ret[i] += (p[i] - ret[i]) * k;
             O[0] = ret[0]; O[1] = ret[1]; O[2] = ret[2]; D[0] = 0; D[2] = -1; Rt[0] = 1; Rt[2] = 0;
-            ring(0, 0, .07f, .10f, .005f, 1, 1, 1, .9f);
+            ring(0, 0, .10f, .15f, .005f, 1, 1, 1, .95f); quadUV(-.2f, -.008f, .2f, .008f, .005f, 1, 1, 1, .95f); quadUV(-.008f, -.2f, .008f, .2f, .005f, 1, 1, 1, .95f);
         }
 
         void drawLanes(float len, ScanData d) {
             int n = d != null ? d.nLanes : nLanes;
-            float hw = 0.045f;
+            float hw = 0.06f;
             for (int i = 0; i < n; i++) {
                 float u = laneU(i);
                 strip(u, 0, len, hw + .012f, .002f, 0.08f, 0.08f, 0.08f, .75f);
