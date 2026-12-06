@@ -19,7 +19,7 @@ public class PointerActivity extends Activity implements SensorEventListener {
     float shown = 0, peak = 0;
     boolean sound = true, collecting; long refT0, lastBeep;
     final java.util.ArrayList<Float> ref = new java.util.ArrayList<>();
-    Gauge gauge; TextView hint; Ui.RoundButton bRef, bSound;
+    Gauge gauge; TextView hint; Ui.RoundButton bRef, bSound, bMic; VoiceCommands voice; boolean voiceWanted = true;
     Handler h = new Handler(Looper.getMainLooper());
 
     int dp(float v) { return Ui.dp(this, v); }
@@ -36,6 +36,8 @@ public class PointerActivity extends Activity implements SensorEventListener {
         Ui.RoundButton close = new Ui.RoundButton(this, Ui.RoundButton.CLOSE, 44);
         top.addView(close, new FrameLayout.LayoutParams(-2, -2, Gravity.START | Gravity.CENTER_VERTICAL));
         top.addView(Ui.text(this, "Pointer", 24, Color.WHITE, true), new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
+        bMic = new Ui.RoundButton(this, Ui.RoundButton.MIC, 44);
+        top.addView(bMic, new FrameLayout.LayoutParams(-2, -2, Gravity.END | Gravity.CENTER_VERTICAL));
         root.addView(top);
 
         gauge = new Gauge(this);
@@ -45,7 +47,7 @@ public class PointerActivity extends Activity implements SensorEventListener {
 
         LinearLayout bar = new LinearLayout(this); bar.setPadding(0, dp(12), 0, 0);
         bRef = new Ui.RoundButton(this, Ui.RoundButton.TARGET, 64);
-        bSound = new Ui.RoundButton(this, Ui.RoundButton.MIC, 64);
+        bSound = new Ui.RoundButton(this, Ui.RoundButton.PLAY, 64);
         Ui.RoundButton bPeak = new Ui.RoundButton(this, Ui.RoundButton.REFRESH, 64);
         bar.addView(col(bRef, "Zemin ref."), new LinearLayout.LayoutParams(0, -2, 1f));
         bar.addView(col(bPeak, "En yüksek sıfırla"), new LinearLayout.LayoutParams(0, -2, 1f));
@@ -57,7 +59,36 @@ public class PointerActivity extends Activity implements SensorEventListener {
         bRef.setOnClickListener(v -> startRef());
         bPeak.setOnClickListener(v -> peak = 0);
         bSound.setOnClickListener(v -> { sound = !sound; bSound.setOff(!sound); });
+        voice = new VoiceCommands(this, new VoiceCommands.Listener() {
+            public void onHeard(String t) { onVoice(t); }
+            public boolean isTalking() { return false; }
+        });
+        bMic.setOnClickListener(v -> {
+            if (voice.isOn()) { voiceWanted = false; voice.stop(); bMic.setOff(true); return; }
+            voiceWanted = true;
+            if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED)
+                requestPermissions(new String[]{android.Manifest.permission.RECORD_AUDIO}, 2);
+            else startVoice();
+        });
         h.post(tick);
+    }
+
+    void startVoice() {
+        if (!VoiceCommands.available(this)) { bMic.setOff(true); return; }
+        voice.start(); bMic.setOff(false);
+    }
+    @Override public void onRequestPermissionsResult(int rc, String[] p, int[] r) {
+        if (r.length > 0 && r[0] == android.content.pm.PackageManager.PERMISSION_GRANTED) startVoice(); else bMic.setOff(true);
+    }
+    void onVoice(String t) {
+        String c = null;
+        if (ArActivity.word(t, "referans", "sıfırla", "sifirla", "kalibr", "toprak", "reset")) { c = "Referans"; startRef(); }
+        else if (ArActivity.word(t, "yüksek", "yuksek", "tepe")) { c = "En yüksek sıfırlandı"; peak = 0; }
+        else if (ArActivity.word(t, "sessiz")) { c = "Sessiz"; sound = false; bSound.setOff(true); }
+        else if (ArActivity.word(t, "ses") && ArActivity.word(t, "aç", "ac")) { c = "Ses açık"; sound = true; bSound.setOff(false); }
+        if (c == null) return;
+        Beeper.tone(1000, 60);
+        Toast.makeText(this, "🎤 " + c, Toast.LENGTH_SHORT).show();
     }
 
     LinearLayout col(View b, String label) {
@@ -106,8 +137,12 @@ public class PointerActivity extends Activity implements SensorEventListener {
         if (collecting) synchronized (ref) { ref.add(t); }
     }
     @Override public void onAccuracyChanged(Sensor s, int a) {}
-    @Override protected void onResume() { super.onResume(); if (mag != null) sm.registerListener(this, mag, SensorManager.SENSOR_DELAY_GAME); }
-    @Override protected void onPause() { super.onPause(); sm.unregisterListener(this); }
+    @Override protected void onResume() {
+        super.onResume(); if (mag != null) sm.registerListener(this, mag, SensorManager.SENSOR_DELAY_GAME);
+        if (voiceWanted && checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED) startVoice();
+        else bMic.setOff(true);
+    }
+    @Override protected void onPause() { super.onPause(); sm.unregisterListener(this); voice.stop(); }
     @Override protected void onDestroy() { super.onDestroy(); h.removeCallbacksAndMessages(null); }
 
     /** Yuvarlak gösterge */

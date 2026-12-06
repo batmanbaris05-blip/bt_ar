@@ -22,6 +22,10 @@ public class MainActivity extends Activity {
         root.addView(t);
         root.addView(big("AR TARAMA", 0xFF28B84C, ArActivity.class));
         root.addView(big("POINTER MODU", 0xFF2A6AC0, PointerActivity.class));
+        String ver = "";
+        try { ver = getPackageManager().getPackageInfo(getPackageName(), 0).versionName; } catch (Exception ignored) {}
+        TextView vt = new TextView(this); vt.setText("Sürüm " + ver); vt.setTextColor(0xFF8899AA); vt.setTextSize(15); vt.setGravity(Gravity.CENTER);
+        root.addView(vt);
         setContentView(root);
     }
     Button big(String text, int color, final Class<?> cls) {

@@ -30,6 +30,8 @@ jobs:
       - name: Yayinla
         env: { GH_TOKEN: '${{ github.token }}' }
         run: |
+          VER=$(grep -oP "versionName '\K[^']+" android/app/build.gradle)
           cp android/app/build/outputs/apk/debug/app-debug.apk BT-Tarama.apk
+          cp BT-Tarama.apk BT-Tarama-v$VER.apk
           gh release delete apk-son --yes --cleanup-tag || true
-          gh release create apk-son BT-Tarama.apk --title "BT Tarama APK" --notes "Son derleme" --latest
+          gh release create apk-son BT-Tarama.apk BT-Tarama-v$VER.apk --title "BT Tarama v$VER" --notes "Surum $VER" --latest

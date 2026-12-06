@@ -45,7 +45,8 @@ public class ArActivity extends Activity implements SensorEventListener {
     static String f(String fmt, Object... a) { return String.format(TR, fmt, a); }
 
     // ---- ayarlar
-    volatile int nLanes = 4, side = 1; volatile float spacing = 0.5f;
+    volatile int nLanes = 4, side = 1; volatile float spacing = 0.5f, defLen = 3f;
+    VoiceCommands voice; boolean voiceWanted = true; TextView heardTxt;
     // ---- görünümler
     GLSurfaceView gl;
     TextView pillHat, segL, segR, replaceBtn, statusTxt, lenTxt, startLbl;
@@ -116,6 +117,9 @@ public class ArActivity extends Activity implements SensorEventListener {
         seg.addView(segL); seg.addView(segR);
         LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(-2, -2); slp.gravity = Gravity.CENTER_HORIZONTAL; slp.topMargin = dp(12);
         top.addView(seg, slp);
+        heardTxt = Ui.pillText(this, "", 0xCC201813, Ui.GOLD, 0); heardTxt.setTextSize(14); heardTxt.setVisibility(View.GONE);
+        LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(-2, -2); hlp.gravity = Gravity.CENTER_HORIZONTAL; hlp.topMargin = dp(10);
+        top.addView(heardTxt, hlp);
         root.addView(top, new FrameLayout.LayoutParams(-1, -2, Gravity.TOP));
 
         // ---- alt
@@ -163,7 +167,7 @@ public class ArActivity extends Activity implements SensorEventListener {
 
         // ---- olaylar
         close.setOnClickListener(v -> finish());
-        micBtn.setOnClickListener(v -> { soundOn = !soundOn; micBtn.setOff(!soundOn); toast(soundOn ? "Sesli rehber açık" : "Ses kapalı"); });
+        micBtn.setOnClickListener(v -> toggleVoice());
         pillHat.setOnClickListener(v -> { if (phase <= PLACED) settings(); else toast("Tarama sırasında hat ayarı değişmez"); });
         segL.setOnClickListener(v -> setSide(1));
         segR.setOnClickListener(v -> setSide(-1));
@@ -173,8 +177,57 @@ public class ArActivity extends Activity implements SensorEventListener {
         btnNext.setOnClickListener(v -> { if (phase == SCAN) cmdNext = true; else toast("Önce Başlat'a basın"); });
         snapBtn.setOnClickListener(v -> cmdSnap = true);
         anaBtn.setOnClickListener(v -> showPanel());
+        voice = new VoiceCommands(this, new VoiceCommands.Listener() {
+            public void onHeard(String t) { onVoice(t); }
+            public boolean isTalking() { return tts != null && tts.isSpeaking(); }
+        });
         ui.post(uiTick);
     }
+
+    // ---- sesli komut
+    void toggleVoice() {
+        if (voice.isOn()) { voiceWanted = false; voice.stop(); micBtn.setOff(true); toast("Sesli komut kapalı"); return; }
+        voiceWanted = true;
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, 2); return;
+        }
+        startVoice(true);
+    }
+    void startVoice(boolean tell) {
+        if (!VoiceCommands.available(this)) { micBtn.setOff(true); if (tell) toast("Bu telefonda ses tanıma yok (Google uygulamasını güncelleyin)"); return; }
+        voice.start(); micBtn.setOff(false);
+        if (tell) toast("Sesli komut açık: \"referans\", \"başlat\", \"dur\", \"sonraki\", \"yeniden yerleştir\"");
+    }
+    static boolean word(String heard, String... stems) {
+        for (String tok : heard.split("[^\\p{L}]+")) for (String st : stems) if (!tok.isEmpty() && tok.startsWith(st)) return true;
+        return false;
+    }
+    void onVoice(String t) {
+        String c = null;
+        if (word(t, "referans", "sıfırla", "sifirla", "kalibr", "toprak")) {
+            c = "Referans"; startRef();
+        } else if (word(t, "yerleştir", "yerlestir", "reset", "temizle")) {
+            c = "Yeniden yerleştir"; panel.setVisibility(View.GONE); cmdReset = true; say("Alan silindi, yeniden yerleştirin", false);
+        } else if (word(t, "sonraki", "geç", "gec", "atla")) {
+            c = "Sonraki hat"; if (phase == SCAN) cmdNext = true;
+        } else if (word(t, "dur", "bekle", "duraklat", "stop")) {
+            c = "Dur"; if (phase == SCAN && !paused) { paused = true; say("Duraklatıldı", false); }
+        } else if (word(t, "başla", "basla", "devam", "start")) {
+            c = "Başlat";
+            if (phase == SCAN) { if (paused) { paused = false; say("Devam", false); } } else onStartBtn();
+        } else if (word(t, "analiz", "sonuç", "sonuc")) {
+            c = "Analiz"; showPanel();
+        } else if (word(t, "sessiz")) {
+            c = "Sessiz"; soundOn = false;
+        } else if (word(t, "ses") && word(t, "aç", "ac")) {
+            c = "Ses açık"; soundOn = true;
+        }
+        if (c == null) return;
+        Beeper.tone(1000, 60);
+        heardTxt.setText("🎤 " + c); heardTxt.setVisibility(View.VISIBLE);
+        ui.removeCallbacks(hideHeard); ui.postDelayed(hideHeard, 2000);
+    }
+    final Runnable hideHeard = () -> heardTxt.setVisibility(View.GONE);
 
     LinearLayout col(View b, TextView l) {
         LinearLayout c = new LinearLayout(this); c.setOrientation(LinearLayout.VERTICAL); c.setGravity(Gravity.CENTER_HORIZONTAL | Gravity.TOP);
@@ -191,16 +244,18 @@ public class ArActivity extends Activity implements SensorEventListener {
 
     void settings() {
         LinearLayout v = new LinearLayout(this); v.setOrientation(LinearLayout.VERTICAL); v.setPadding(dp(20), dp(16), dp(20), dp(8));
-        final int[] n = {nLanes}; final float[] s = {spacing};
-        TextView tn = Ui.text(this, "", 22, Color.BLACK, true), ts = Ui.text(this, "", 22, Color.BLACK, true);
-        Runnable upd = () -> { tn.setText(n[0] + " hat"); ts.setText(Math.round(s[0] * 100) + " cm aralık"); };
+        final int[] n = {nLanes}; final float[] s = {spacing}, dl = {defLen};
+        TextView tn = Ui.text(this, "", 22, Color.BLACK, true), ts = Ui.text(this, "", 22, Color.BLACK, true), tl = Ui.text(this, "", 20, Color.BLACK, true);
+        Runnable upd = () -> { tn.setText(n[0] + " hat"); ts.setText(Math.round(s[0] * 100) + " cm aralık"); tl.setText(f("%.0f m boy (dokununca)", dl[0])); };
         v.addView(stepRow(tn, () -> { n[0] = Math.max(2, n[0] - 1); upd.run(); }, () -> { n[0] = Math.min(10, n[0] + 1); upd.run(); }));
         v.addView(stepRow(ts, () -> { s[0] = Math.max(0.25f, s[0] - 0.25f); upd.run(); }, () -> { s[0] = Math.min(1f, s[0] + 0.25f); upd.run(); }));
-        TextView hint = Ui.text(this, "Hat aralığı küçüldükçe çözünürlük artar. Telefon sensörü için 25–50 cm önerilir.", 14, 0xFF555555, false);
+        v.addView(stepRow(tl, () -> { dl[0] = Math.max(1, dl[0] - 1); upd.run(); }, () -> { dl[0] = Math.min(20, dl[0] + 1); upd.run(); }));
+        CheckBox cs = new CheckBox(this); cs.setText("Sesli rehber ve bip"); cs.setChecked(soundOn); cs.setTextSize(18); v.addView(cs);
+        TextView hint = Ui.text(this, "Ekrana kısa dokunursanız bu boyda alan konur; sürüklerseniz boyu siz belirlersiniz. Hat aralığı küçüldükçe çözünürlük artar. Telefon sensörü için 25–50 cm önerilir.", 14, 0xFF555555, false);
         hint.setPadding(0, dp(10), 0, 0); v.addView(hint);
         upd.run();
         new AlertDialog.Builder(this).setTitle("Hat ayarı").setView(v)
-                .setPositiveButton("Tamam", (d, w) -> { nLanes = n[0]; spacing = s[0]; })
+                .setPositiveButton("Tamam", (d, w) -> { nLanes = n[0]; spacing = s[0]; defLen = dl[0]; soundOn = cs.isChecked(); })
                 .setNegativeButton("Vazgeç", null).show();
     }
     LinearLayout stepRow(TextView val, Runnable minus, Runnable plus) {
@@ -292,6 +347,7 @@ public class ArActivity extends Activity implements SensorEventListener {
         if (!soundOn || !ttsOk) return;
         if (!important && tts.isSpeaking()) return;
         lastSay = SystemClock.elapsedRealtime();
+        if (voice != null) voice.muteFor(2500 + t.length() * 70L);
         tts.speak(t, important ? TextToSpeech.QUEUE_ADD : TextToSpeech.QUEUE_FLUSH, null, "bt" + lastSay);
     }
     void tone(final float fr, final int ms) { if (soundOn) Beeper.tone(fr, ms); }
@@ -350,8 +406,11 @@ public class ArActivity extends Activity implements SensorEventListener {
         super.onResume();
         if (mag != null) sm.registerListener(this, mag, SensorManager.SENSOR_DELAY_GAME);
         if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(new String[]{Manifest.permission.CAMERA}, 1); return;
+            if (!askedPerm) { askedPerm = true; requestPermissions(new String[]{Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO}, 1); }
+            return;
         }
+        if (voiceWanted && checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) startVoice(false);
+        else micBtn.setOff(true);
         try {
             if (session == null) {
                 switch (ArCoreApk.getInstance().requestInstall(this, !installRequested)) {
@@ -371,12 +430,15 @@ public class ArActivity extends Activity implements SensorEventListener {
             status = "AR açılamadı: " + e.getClass().getSimpleName();
         }
     }
+    boolean askedPerm;
     @Override public void onRequestPermissionsResult(int rc, String[] p, int[] r) {
+        if (rc == 2) { if (r.length > 0 && r[0] == PackageManager.PERMISSION_GRANTED) startVoice(true); else { micBtn.setOff(true); toast("Mikrofon izni verilmedi"); } return; }
         if (r.length > 0 && r[0] == PackageManager.PERMISSION_GRANTED) return;
         status = "Kamera izni verilmedi. Ayarlar > Uygulamalar > BT Tarama > İzinler";
     }
     @Override protected void onPause() {
         super.onPause(); sm.unregisterListener(this);
+        if (voice != null) voice.stop();
         gl.onPause(); if (session != null) session.pause();
     }
     @Override protected void onDestroy() {
@@ -439,7 +501,7 @@ public class ArActivity extends Activity implements SensorEventListener {
         // alan çerçevesi
         Anchor anchor; Plane hitPlane;
         float[] P0 = new float[3], P1 = new float[3], O = new float[3], D = {0, 0, -1}, Rt = {1, 0, 0};
-        float L, floorY; boolean snapReq; long lastLost;
+        float L, floorY; boolean snapReq; long lastLost; final float[] camFwd = new float[3];
 
         @Override public void onSurfaceCreated(GL10 g, EGLConfig c) {
             GLES20.glClearColor(0, 0, 0, 1);
@@ -483,12 +545,15 @@ public class ArActivity extends Activity implements SensorEventListener {
             android.opengl.Matrix.invertM(inv, 0, vp, 0);
             bn = 0;
 
+            Pose dop = cam.getDisplayOrientedPose(); float[] zz = dop.getZAxis(), yy = dop.getYAxis();
+            camFwd[0] = -zz[0] + yy[0]; camFwd[2] = -zz[2] + yy[2];
             float[] touch; while ((touch = touches.poll()) != null) onTouch(fr, (int) touch[0], touch[1], touch[2]);
 
+            if (phase <= DRAG) drawPlanes();
             if (phase == SEARCH) {
                 float[] p = floorAt(fr, vw / 2f, vh / 2f);
                 if (p == null) status = "Zemin aranıyor… telefonu yere doğru tutup yavaşça gezdirin";
-                else { status = "Başlangıca dokunup oku sürükleyin"; reticle(p); }
+                else { status = "Başlangıca dokunun (ya da dokunup oku sürükleyin)"; reticle(p); }
             } else if (phase == DRAG) {
                 frameFromPoints(); L = dist2(P0, P1); shownLen = L;
                 status = "Bitiş noktasına sürükleyin, sonra bırakın";
@@ -524,7 +589,13 @@ public class ArActivity extends Activity implements SensorEventListener {
                 if (p != null && dist2(P0, p) < 30f) System.arraycopy(p, 0, P1, 0, 3);
             } else if (a == 3 && phase == DRAG) {
                 float len = dist2(P0, P1);
-                if (len < 0.5f) { phase = SEARCH; shownLen = 0; ui.post(() -> toast("Ok çok kısa. Başlangıca dokunup en az 50 cm sürükleyin")); return; }
+                if (len < 0.3f) {
+                    // kısa dokunuş: kameranın baktığı yöne varsayılan boyda alan
+                    float l = (float) Math.hypot(camFwd[0], camFwd[2]);
+                    if (l < 1e-3f) { phase = SEARCH; return; }
+                    P1[0] = P0[0] + camFwd[0] / l * defLen; P1[1] = P0[1]; P1[2] = P0[2] + camFwd[2] / l * defLen;
+                    len = defLen;
+                } else if (len < 0.5f) { phase = SEARCH; shownLen = 0; ui.post(() -> toast("Ok çok kısa. Kısa dokunun ya da en az 50 cm sürükleyin")); return; }
                 frameFromPoints();
                 double th = Math.atan2(-D[0], -D[2]);
                 Pose pose = new Pose(P0, new float[]{0, (float) Math.sin(th / 2), 0, (float) Math.cos(th / 2)});
@@ -691,6 +762,12 @@ public class ArActivity extends Activity implements SensorEventListener {
         void drawLanes(float len, ScanData d) {
             int n = d != null ? d.nLanes : nLanes;
             float hw = 0.045f;
+            // alan ve 50 cm'lik kareler
+            float W = n * spacing, uMin = side > 0 ? -spacing / 2 : -(W - spacing / 2);
+            quadUV(uMin, 0, uMin + W, len, .001f, 1, 1, 1, .07f);
+            for (int k = 0; k * 0.5f <= len + 1e-3f; k++) { float w = Math.min(len, k * 0.5f); quadUV(uMin, w - .004f, uMin + W, w + .004f, .0015f, 1, 1, 1, .35f); }
+            quadUV(uMin, len - .004f, uMin + W, len + .004f, .0015f, 1, 1, 1, .5f);
+            for (int k = 0; k <= n; k++) { float x = uMin + W * k / n; quadUV(x - .004f, 0, x + .004f, len, .0015f, 1, 1, 1, .35f); }
             for (int i = 0; i < n; i++) {
                 float u = laneU(i);
                 strip(u, 0, len, hw + .012f, .002f, 0.08f, 0.08f, 0.08f, .75f);
@@ -730,6 +807,25 @@ public class ArActivity extends Activity implements SensorEventListener {
             quadUV(uMin, L - .006f, uMin + W, L + .006f, .005f, 1, 1, 1, .9f);
         }
 
+        /** Bulunan zemin düzlemlerini soluk göster (zemin bulundu mu belli olsun) */
+        void drawPlanes() {
+            for (Plane pl : session.getAllTrackables(Plane.class)) {
+                if (pl.getType() != Plane.Type.HORIZONTAL_UPWARD_FACING || pl.getTrackingState() != TrackingState.TRACKING || pl.getSubsumedBy() != null) continue;
+                FloatBuffer poly = pl.getPolygon(); Pose cp = pl.getCenterPose();
+                int m = poly.limit() / 2; if (m < 3) continue;
+                float[] c = cp.getTranslation(), prev = null, first = null;
+                for (int i = 0; i <= m; i++) {
+                    int k = (i % m) * 2;
+                    float[] q = cp.transformPoint(new float[]{poly.get(k), 0, poly.get(k + 1)});
+                    if (prev != null) { raw(c, .9f, .95f, 1, .12f); raw(prev, .9f, .95f, 1, .12f); raw(q, .9f, .95f, 1, .12f); }
+                    prev = q; if (first == null) first = q;
+                }
+            }
+        }
+        void raw(float[] p, float r, float g, float b, float a) {
+            if (bn + 7 > batch.length) return;
+            batch[bn++] = p[0]; batch[bn++] = p[1] + .001f; batch[bn++] = p[2]; batch[bn++] = r; batch[bn++] = g; batch[bn++] = b; batch[bn++] = a;
+        }
         void strip(float u, float w0, float w1, float hw, float h, float r, float g, float b, float a) { quadUV(u - hw, w0, u + hw, w1, h, r, g, b, a); }
         void quadUV(float u0, float w0, float u1, float w1, float h, float r, float g, float b, float a) {
             vx(u0, w0, h, r, g, b, a); vx(u1, w0, h, r, g, b, a); vx(u1, w1, h, r, g, b, a);
