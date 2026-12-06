@@ -32,12 +32,12 @@ import javax.microedition.khronos.opengles.GL10;
 
 /**
  * Tarama akışı (yerin tanınmasına bağlı değil, hatlar asla kaybolmaz):
- * 1) Ayar  2) Alanı çek (fotoğraf donar)  3) Halkadan ileri sürükle: hatlar fotoğrafın üstüne çizilir
- * 4) Hat başında "kalibrasyon"  5) Yürü (adım sayılır), sonda "tıt"  6) Sonraki hat ... 7) Analiz
+ * Halkaya basınca fotoğraf kendiliğinden çekilir, hatlar üstüne çizilir (aralık/uzunluk elle ayarlanır).
+ * İlk başta bir kez kalibrasyon. Yürüyüş arka kameranın hareket takibiyle ölçülür; hat sonunda "tıt".
  */
 public class ArActivity extends Activity implements SensorEventListener {
     static final int CAMERA = 0, PHOTO = 1, DRAWN = 2, SCAN = 3, RESULT = 4;
-    static final int WAIT_CAL = 0, CAL = 1, WALK = 2;
+    static final int WAIT_CAL = 0, CAL = 1, WALK = 2, GOTO = 3;
     static final Locale TR = new Locale("tr", "TR");
     static String f(String fmt, Object... a) { return String.format(TR, fmt, a); }
 
@@ -59,8 +59,10 @@ public class ArActivity extends Activity implements SensorEventListener {
     TextToSpeech tts; boolean ttsOk;
     VoiceCommands voice; boolean voiceWanted = true;
     // ---- tarama durumu (hepsi ana iş parçacığında)
-    int phase = CAMERA, lane = 0, laneState = WAIT_CAL, steps = 0; boolean paused;
-    long walkT0, walkActive, walkResume;
+    int phase = CAMERA, lane = 0, laneState = WAIT_CAL; boolean paused, calibrated, originSet;
+    volatile boolean camTrack; final float[] camP = new float[3], camF = {0, 0, -1};
+    final float[] O = new float[3], D = {0, 0, -1}, Rv = {1, 0, 0}, laneO = new float[3];
+    float maxS, curS, curOff; long lastWarn;
     ScanData data;
     final ArrayList<float[]> live = new ArrayList<>();   // yürüyen hat: {ilerleme 0..1, değer}
     float progress;
@@ -207,27 +209,25 @@ public class ArActivity extends Activity implements SensorEventListener {
     }
     void onPhoto(Bitmap b) {
         photo = b; photoView.setImageBitmap(b); photoView.setVisibility(View.VISIBLE);
-        phase = PHOTO; lanes.reset(); Beeper.tone(1000, 60);
-        ui.post(() -> { gl.onPause(); if (session != null) session.pause(); });
+        Beeper.tone(1000, 60);
     }
     void retake() {
         if (phase >= SCAN) return;
         photoView.setVisibility(View.GONE); phase = CAMERA; lanes.reset();
-        try { if (session != null) session.resume(); gl.onResume(); } catch (Exception e) { toast("Kamera açılamadı"); }
     }
     void newScan() {
-        data = null; lane = 0; laneState = WAIT_CAL; paused = false; live.clear();
+        data = null; lane = 0; laneState = WAIT_CAL; paused = false; live.clear(); originSet = false;
         retake();
     }
 
     // =================================================================== tarama
     void onStartBtn() {
         switch (phase) {
-            case CAMERA: toast("Önce 📷 Alanı çek'e basın"); break;
-            case PHOTO: toast("Halkaya basıp parmağınızı ileri sürükleyin"); break;
+            case CAMERA: case PHOTO: toast("Halkaya basıp parmağınızı ileri sürükleyin"); break;
             case DRAWN: startScan(); break;
             case SCAN:
-                if (laneState == WALK) { setPaused(!paused); }
+                if (laneState == WALK) setPaused(!paused);
+                else if (laneState == GOTO) startWalk();
                 else calibrateCmd();
                 break;
             case RESULT: showPanel(); break;
@@ -235,41 +235,53 @@ public class ArActivity extends Activity implements SensorEventListener {
     }
     void startScan() {
         data = new ScanData(nLanes, spacing, laneLen, side);
-        lane = 0; laneState = WAIT_CAL; paused = false; live.clear(); phase = SCAN;
-        say("Birinci hattın başına geçin, kalibrasyon deyin");
+        lane = 0; paused = false; live.clear(); phase = SCAN; originSet = false;
+        if (!calibrated) { laneState = WAIT_CAL; startRef(); }
+        else laneState = GOTO;
     }
     void calibrateCmd() {
-        if (phase == DRAWN) startScan();
+        if (phase == DRAWN) { startScan(); return; }
         if (phase == SCAN && laneState == WALK) { toast("Yürürken kalibrasyon yapılmaz"); return; }
         startRef();
     }
+    /** Hat başında yürüyüşü başlat; yol yönü ilk hatta kameranın baktığı yönden alınır */
     void startWalk() {
-        laneState = WALK; steps = 0; live.clear(); paused = false;
-        walkActive = 0; walkResume = SystemClock.elapsedRealtime(); progress = 0;
+        if (!camTrack) { toast("Kamera takip etmiyor: telefonu yola doğru tutup biraz gezdirin"); return; }
+        synchronized (camP) {
+            if (!originSet) {
+                System.arraycopy(camP, 0, O, 0, 3);
+                float l = (float) Math.hypot(camF[0], camF[2]); D[0] = camF[0] / l; D[1] = 0; D[2] = camF[2] / l;
+                Rv[0] = -D[2]; Rv[1] = 0; Rv[2] = D[0]; originSet = true;
+            }
+            System.arraycopy(camP, 0, laneO, 0, 3);
+        }
+        laneState = WALK; live.clear(); paused = false; maxS = 0; curS = 0; progress = 0;
         Beeper.tone(1200, 150); vib(80);
-        say("Yavaşça yürüyün");
+        say("Yürüyün");
     }
-    void setPaused(boolean p) {
-        if (paused == p) return;
-        long now = SystemClock.elapsedRealtime();
-        if (p) walkActive += now - walkResume; else walkResume = now;
-        paused = p;
+    void setPaused(boolean p) { paused = p; }
+    /** Kameranın konumundan: bu hattaki ilerleme (m) ve hattan yana sapma (m) */
+    void laneCoords() {
+        float x, z; synchronized (camP) { x = camP[0]; z = camP[2]; }
+        curS = (x - laneO[0]) * D[0] + (z - laneO[2]) * D[2];
+        float ix = O[0] + Rv[0] * side * lane * spacing, iz = O[2] + Rv[2] * side * lane * spacing;
+        curOff = (x - ix) * Rv[0] + (z - iz) * Rv[2];
     }
-    long activeMs() { return walkActive + (paused ? 0 : SystemClock.elapsedRealtime() - walkResume); }
+    float distToLaneStart(int i) {
+        float x, z; synchronized (camP) { x = camP[0]; z = camP[2]; }
+        float ix = O[0] + Rv[0] * side * i * spacing, iz = O[2] + Rv[2] * side * i * spacing;
+        return (float) Math.hypot(x - ix, z - iz);
+    }
 
-    /** Hat sonu: ölçümleri zamana göre 0..uzunluk aralığına yay */
     void endLane() {
         if (phase != SCAN || laneState != WALK) return;
-        int n = live.size();
-        for (int i = 0; i < n; i++) {
-            float s = n > 1 ? laneLen * i / (n - 1f) : 0;
-            data.add(lane, s, live.get(i)[1], side * lane * spacing, 0.9f);
-        }
+        for (float[] q : live) data.add(lane, q[0] * laneLen, q[1], side * lane * spacing, 0.9f);
         data.done[lane] = true;
         Beeper.tone(1500, 160); vib(250);
         int ln = lane + 1;
-        lane++; live.clear(); laneState = WAIT_CAL; progress = 0;
+        lane++; live.clear(); progress = 0; maxS = 0;
         if (lane >= nLanes) { lane = nLanes - 1; finishScan(); return; }
+        laneState = GOTO;
         say("Hat " + ln + " bitti. Başa dönün");
     }
     void finishScan() {
@@ -299,17 +311,18 @@ public class ArActivity extends Activity implements SensorEventListener {
         if (mag == null || !has || SystemClock.elapsedRealtime() - lastRead > 1000) { toast("Manyetik sensör verisi yok"); return; }
         synchronized (refList) { refList.clear(); }
         refT0 = SystemClock.elapsedRealtime(); refCollecting = true;
-        if (phase == SCAN) laneState = CAL;
+        if (phase == SCAN && laneState != WALK) laneState = CAL;
         refView.mode = 1; refView.setVisibility(View.VISIBLE);
     }
     void finishRef() {
         refCollecting = false;
         float s = 0, s2 = 0; int n;
         synchronized (refList) { n = refList.size(); for (float v : refList) { s += v; s2 += v * v; } }
-        if (n < 10) { refView.setVisibility(View.GONE); if (phase == SCAN) laneState = WAIT_CAL; toast("Ölçüm alınamadı, tekrar deneyin"); return; }
+        if (n < 10) { refView.setVisibility(View.GONE); if (phase == SCAN) laneState = calibrated ? GOTO : WAIT_CAL; toast("Ölçüm alınamadı, tekrar deneyin"); return; }
         float m = s / n; base = m; noise = (float) Math.sqrt(Math.max(0, s2 / n - m * m));
         refView.mode = 2; refView.value = m; refView.noise = noise; refShowUntil = SystemClock.elapsedRealtime() + 1500;
-        if (phase == SCAN) startWalk(); else Beeper.tone(1200, 120);
+        calibrated = true; Beeper.tone(1200, 120);
+        if (phase == SCAN && lane == 0 && laneState != WALK) { laneState = GOTO; startWalk(); }
     }
 
     // =================================================================== döngü
@@ -320,27 +333,34 @@ public class ArActivity extends Activity implements SensorEventListener {
         if (refCollecting) { refView.progress = Math.min(1f, (now - refT0) / 3000f); refView.invalidate(); if (now - refT0 >= 3000) finishRef(); }
         else if (refView.mode == 2 && now > refShowUntil) { refView.mode = 0; refView.setVisibility(View.GONE); }
 
-        if (phase == SCAN && laneState == WALK) {
-            float pSteps = stepActive ? steps * stepLen / laneLen : -1;
-            float pTime = activeMs() / 1000f * 0.45f / laneLen;           // adım sensörü yoksa yaklaşık
-            progress = Math.min(1f, pSteps >= 0 ? Math.max(pSteps, Math.min(pTime, pSteps + 0.15f)) : Math.min(0.97f, pTime));
-            if (stepActive && pSteps >= 1f) endLane();
+        if (phase == SCAN && laneState == WALK && camTrack && !paused) {
+            laneCoords();
+            if (curS > maxS) maxS = curS;
+            progress = Math.max(0, Math.min(1f, maxS / laneLen));
+            if (maxS >= laneLen) endLane();
+            else if (Math.abs(curOff) > Math.max(0.25f, spacing * 0.6f) && now - lastWarn > 3000) { lastWarn = now; vib(60); }
             lanes.invalidate();
+        }
+        if (phase == SCAN && laneState == GOTO && originSet && camTrack) {
+            float dd = distToLaneStart(lane);
+            float hd = camF[0] * D[0] + camF[2] * D[2];
+            if (dd < 0.35f && hd > 0.6f) startWalk();
         }
 
         String s;
         switch (phase) {
-            case CAMERA: s = "Taranacak alanı ekrana sığdırın ve 📷 Alanı çek'e basın"; break;
-            case PHOTO: s = "Alttaki halkaya basın, parmağınızı ileri (yukarı) sürükleyin"; break;
-            case DRAWN: s = "Hatlar hazır ✔  1. hattın başına geçip \"kalibrasyon\" deyin"; break;
+            case CAMERA: case PHOTO: s = "Alanı ekrana sığdırın, halkaya basıp parmağınızı ileri sürükleyin"; break;
+            case DRAWN: s = "Kenardaki ↔ ile aralığı, uçtaki ● ile uzunluğu ayarlayın. Hazırsa 1. hattın başında ▶"; break;
             case SCAN:
                 if (laneState == CAL || refCollecting) s = "Kalibrasyon… telefonu sabit tutun";
-                else if (laneState == WAIT_CAL) s = f("Hat %d başına geçin, \"kalibrasyon\" deyin ya da ◎", lane + 1);
+                else if (laneState == WAIT_CAL) s = "1. hattın başında \"kalibrasyon\" deyin ya da ◎";
+                else if (!camTrack) s = "Kamera takibi yok: telefonu yola doğru tutup yavaşça gezdirin";
+                else if (laneState == GOTO) s = originSet ? f("Hat %d başına gidin · %.1f m (varınca kendiliğinden başlar)", lane + 1, distToLaneStart(lane)) : "1. hattın başında ▶ basın";
                 else if (paused) s = "Duraklatıldı · devam için ▶";
                 else {
                     float d = has && !Float.isNaN(base) ? smooth - base : 0;
-                    s = f("Hat %d · %.1f / %.0f m · %+.1f µT", lane + 1, progress * laneLen, laneLen, d)
-                            + (!stepActive ? "\nSona gelince \"bitti\" deyin" : "");
+                    s = f("Hat %d · %.1f / %.0f m · %+.1f µT", lane + 1, Math.max(0, curS), laneLen, d)
+                            + (Math.abs(curOff) > Math.max(0.25f, spacing * 0.6f) ? (curOff > 0 ? "\n◀ SOLA kayın" : "\nSAĞA kayın ▶") : "");
                 }
                 break;
             default: s = "Tarama bitti";
@@ -349,12 +369,12 @@ public class ArActivity extends Activity implements SensorEventListener {
         if (now - lastTextUpd > 250) { lastTextUpd = now; setT(statusTxt, s); }
         setT(lenTxt, phase >= PHOTO ? f("%.0f m", laneLen) : "");
         setT(pillHat, f("Hat %d / %d", Math.min(nLanes, lane + 1), nLanes) + (phase <= DRAWN ? "  ›" : ""));
-        captureBtn.setVisibility(phase == CAMERA ? View.VISIBLE : View.GONE);
+        captureBtn.setVisibility(View.GONE);
         retakeBtn.setVisibility(phase == PHOTO || phase == DRAWN ? View.VISIBLE : View.GONE);
         boolean panelOn = panel.getVisibility() == View.VISIBLE;
         camBar.setVisibility(phase == RESULT && !panelOn ? View.VISIBLE : View.GONE);
         bottom.setVisibility(phase == RESULT ? View.GONE : View.VISIBLE);
-        btnStart.setFilled(phase == DRAWN || (phase == SCAN && laneState == WAIT_CAL));
+        btnStart.setFilled(phase == DRAWN || (phase == SCAN && (laneState == WAIT_CAL || laneState == GOTO)));
         btnStart.setIcon(phase == SCAN && laneState == WALK && !paused ? Ui.RoundButton.PAUSE : Ui.RoundButton.PLAY);
         setT(startLbl, phase == SCAN && laneState == WALK ? (paused ? "Devam" : "Duraklat") : "Başlat");
         btnRef.setFilled(refCollecting);
@@ -388,10 +408,12 @@ public class ArActivity extends Activity implements SensorEventListener {
     }
     void onVoice(String t) {
         String c = null;
-        if (word(t, "çek", "cek", "fotoğraf", "fotograf", "resim")) {
-            if (phase == CAMERA) { c = "Alan çekildi"; capture(); }
+        if (word(t, "yeniden") && word(t, "çek", "cek", "çiz", "ciz")) {
+            c = "Yeniden"; retake();
         } else if (word(t, "kalibr", "referans", "sıfırla", "sifirla", "toprak")) {
             c = "Kalibrasyon"; calibrateCmd();
+        } else if (word(t, "başla", "basla", "start") && phase == SCAN && laneState == GOTO) {
+            c = "Başla"; startWalk();
         } else if (word(t, "bitti", "sonraki", "geç", "gec", "atla")) {
             if (phase == SCAN && laneState == WALK) { c = "Hat bitti"; endLane(); }
         } else if (word(t, "dur", "bekle", "duraklat", "stop")) {
@@ -412,19 +434,17 @@ public class ArActivity extends Activity implements SensorEventListener {
 
     // =================================================================== sensörler
     @Override public void onSensorChanged(SensorEvent e) {
-        if (e.sensor.getType() == Sensor.TYPE_STEP_DETECTOR) {
-            if (phase == SCAN && laneState == WALK && !paused) steps++;
-            return;
-        }
         float t = (float) Math.sqrt(e.values[0] * e.values[0] + e.values[1] * e.values[1] + e.values[2] * e.values[2]);
         long now = SystemClock.elapsedRealtime();
         lastRead = now;
         smooth = !has ? t : smooth * 0.7f + t * 0.3f; has = true;
         if (refCollecting) synchronized (refList) { refList.add(t); }
-        if (phase == SCAN && laneState == WALK && !paused && !Float.isNaN(base) && now - lastSample >= 40) {
+        if (phase == SCAN && laneState == WALK && !paused && camTrack && !Float.isNaN(base) && now - lastSample >= 40) {
             lastSample = now;
             float d = smooth - base;
-            live.add(new float[]{progress, d});
+            laneCoords();
+            if (curS < -0.1f) return;
+            live.add(new float[]{Math.max(0, Math.min(1f, curS / laneLen)), d});
             float a = Math.abs(d), thr = Math.max(2f, noise * 3);
             if (beepOn && a > thr && now - lastTick > Math.max(90, 700 - a * 30)) { lastTick = now; Beeper.tone(600 + Math.min(a, 20) * 60, 55); }
         }
@@ -469,15 +489,11 @@ public class ArActivity extends Activity implements SensorEventListener {
     @Override protected void onResume() {
         super.onResume();
         if (mag != null) sm.registerListener(this, mag, SensorManager.SENSOR_DELAY_GAME);
-        boolean stepOk = Build.VERSION.SDK_INT < 29 || checkSelfPermission(Manifest.permission.ACTIVITY_RECOGNITION) == PackageManager.PERMISSION_GRANTED;
-        stepActive = stepSensor != null && stepOk;
-        if (stepActive) sm.registerListener(this, stepSensor, SensorManager.SENSOR_DELAY_FASTEST);
-        if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED || !stepOk) {
+        if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
             if (!askedPerm) {
                 askedPerm = true;
                 ArrayList<String> p = new ArrayList<>();
                 p.add(Manifest.permission.CAMERA); p.add(Manifest.permission.RECORD_AUDIO);
-                if (Build.VERSION.SDK_INT >= 29) p.add(Manifest.permission.ACTIVITY_RECOGNITION);
                 requestPermissions(p.toArray(new String[0]), 1);
             }
             if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) return;
@@ -497,7 +513,7 @@ public class ArActivity extends Activity implements SensorEventListener {
                 c.setFocusMode(Config.FocusMode.AUTO);
                 session.configure(c);
             }
-            if (phase == CAMERA) { session.resume(); gl.onResume(); }
+            session.resume(); gl.onResume();
         } catch (Exception e) { toast("Kamera açılamadı: " + e.getClass().getSimpleName()); }
     }
     @Override public void onRequestPermissionsResult(int rc, String[] p, int[] r) {
@@ -517,56 +533,75 @@ public class ArActivity extends Activity implements SensorEventListener {
     // =================================================================== hat çizimi (ekrana sabit)
     class LaneView extends View {
         final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG); final Path path = new Path();
-        float dx, dy; boolean drawn, dragging;
+        float dx, dy, gapPx = -1, topK = 0.5f; boolean drawn; int mode; float lx, ly;
+        static final int NONE = 0, NEW = 1, END = 2, SPREAD_BOT = 3, SPREAD_TOP = 4;
         LaneView(Context c) { super(c); }
-        void reset() { drawn = false; dragging = false; invalidate(); }
+        void reset() { drawn = false; mode = NONE; gapPx = -1; topK = 0.5f; invalidate(); }
         float d() { return getResources().getDisplayMetrics().density; }
-        float gap() { int n = nLanes; return Math.min(getWidth() * 0.2f, getWidth() * 0.78f / Math.max(1, n - 1)); }
-        /** i. hattın başlangıç noktası (sol hat = sütun 0) */
-        float[] startOf(int col) {
-            float g = gap(), x0 = getWidth() / 2f - g * (nLanes - 1) / 2f;
-            return new float[]{x0 + col * g, getHeight() * 0.70f};
+        float gap() {
+            if (gapPx < 0) gapPx = Math.min(getWidth() * 0.2f, getWidth() * 0.78f / Math.max(1, nLanes - 1));
+            return gapPx;
+        }
+        float baseY() { return getHeight() * 0.70f; }
+        float[] startOf(int col) { float g = gap(), x0 = getWidth() / 2f - g * (nLanes - 1) / 2f; return new float[]{x0 + col * g, baseY()}; }
+        float[] endOf(int col) {
+            float[] s = startOf(col); float cx = getWidth() / 2f;
+            return new float[]{cx + dx + (s[0] - cx) * topK, baseY() + dy};
         }
         int colOf(int laneIdx) { return side > 0 ? laneIdx : nLanes - 1 - laneIdx; }
-        float[] endOf(int col) {
-            float[] s = startOf(col); float cx = getWidth() / 2f, cy = getHeight() * 0.70f;
-            float ex = cx + dx, ey = cy + dy;
-            return new float[]{ex + (s[0] - cx) * 0.5f, ey};
-        }
+        int laneAt(int col) { return side > 0 ? col : nLanes - 1 - col; }
+        boolean near(float x, float y, float[] q) { return Math.hypot(x - q[0], y - q[1]) < 38 * d(); }
 
         @SuppressLint("ClickableViewAccessibility")
         @Override public boolean onTouchEvent(MotionEvent e) {
-            if (phase != PHOTO && phase != DRAWN) return false;
-            float cx = getWidth() / 2f, cy = getHeight() * 0.70f;
+            if (phase > DRAWN) return false;
+            float x = e.getX(), y = e.getY();
             switch (e.getActionMasked()) {
-                case MotionEvent.ACTION_DOWN: dragging = true; sx = e.getX(); sy = e.getY(); return true;
-                case MotionEvent.ACTION_MOVE:
-                    if (!dragging) return true;
-                    dx = e.getX() - sx; dy = Math.min(-dp(40), e.getY() - sy);
-                    drawn = true; invalidate(); return true;
-                case MotionEvent.ACTION_UP: case MotionEvent.ACTION_CANCEL:
-                    dragging = false;
-                    if (drawn && -dy > dp(80)) { phase = DRAWN; Beeper.tone(1000, 60); }
-                    else if (phase == PHOTO) { drawn = false; toast("Halkadan basılı tutup yukarı doğru uzun sürükleyin"); }
+                case MotionEvent.ACTION_DOWN:
+                    if (phase == CAMERA) { capture(); phase = PHOTO; }   // halkaya basınca fotoğraf kendiliğinden
+                    mode = NEW;
+                    if (drawn) {
+                        float[] ec = {getWidth() / 2f + dx, baseY() + dy};
+                        if (near(x, y, ec)) mode = END;
+                        else if (near(x, y, endOf(0)) || near(x, y, endOf(nLanes - 1))) mode = SPREAD_TOP;
+                        else if (near(x, y, startOf(0)) || near(x, y, startOf(nLanes - 1))) mode = SPREAD_BOT;
+                    }
+                    lx = x; ly = y; return true;
+                case MotionEvent.ACTION_MOVE: {
+                    float mx = x - lx, my = y - ly; float cx = getWidth() / 2f;
+                    if (mode == NEW) { dx = mx; dy = Math.min(-dp(40), my); drawn = true; }
+                    else if (mode == END) { dx += mx; dy = Math.min(-dp(40), dy + my); lx = x; ly = y; }
+                    else if (mode == SPREAD_BOT) {
+                        float sgn = x > cx ? 1 : -1;
+                        gapPx = Math.max(dp(18), Math.min(getWidth() * 0.9f / Math.max(1, nLanes - 1), gap() + sgn * mx * 2f / Math.max(1, nLanes - 1)));
+                        lx = x; ly = y;
+                    } else if (mode == SPREAD_TOP) {
+                        float sgn = x > cx + dx ? 1 : -1, half = gap() * (nLanes - 1) / 2f;
+                        topK = Math.max(0.15f, Math.min(1.6f, topK + sgn * mx / Math.max(1, half)));
+                        lx = x; ly = y;
+                    }
                     invalidate(); return true;
+                }
+                case MotionEvent.ACTION_UP: case MotionEvent.ACTION_CANCEL:
+                    if (mode == NEW) {
+                        if (drawn && -dy > dp(80)) { phase = DRAWN; Beeper.tone(1000, 60); }
+                        else if (!drawn || -dy <= dp(80)) { if (phase != DRAWN) { drawn = false; toast("Halkadan basılı tutup yukarı doğru uzun sürükleyin"); } }
+                    }
+                    mode = NONE; invalidate(); return true;
             }
             return true;
         }
-        float sx, sy;
 
         @Override protected void onDraw(Canvas c) {
-            if (phase == CAMERA) return;
             float dd = d();
             if (!drawn) {
-                // açılır açılmaz başlangıç halkaları
                 for (int col = 0; col < nLanes; col++) {
-                    float[] s = startOf(col); boolean first = col == colOf(0);
-                    ring(c, s[0], s[1], first ? Ui.GOLD : Color.WHITE, String.valueOf(laneAt(col) + 1));
+                    float[] s = startOf(col);
+                    ring(c, s[0], s[1], col == colOf(0) ? Ui.GOLD : Color.WHITE, String.valueOf(laneAt(col) + 1));
                 }
                 p.setStyle(Paint.Style.FILL); p.setColor(Color.WHITE); p.setTextAlign(Paint.Align.CENTER); p.setTextSize(16 * dd); p.setFakeBoldText(true);
                 p.setShadowLayer(5, 0, 0, Color.BLACK);
-                float[] s = startOf(0);
-                c.drawText("Halkalardan basılı tutup ↑ ileri sürükleyin", getWidth() / 2f, s[1] + 56 * dd, p);
+                c.drawText("Halkaya basın, ↑ ileri sürükleyin", getWidth() / 2f, baseY() + 56 * dd, p);
                 p.setShadowLayer(0, 0, 0, 0);
                 return;
             }
@@ -577,7 +612,6 @@ public class ArActivity extends Activity implements SensorEventListener {
                 float w0 = 11 * dd, w1 = 6 * dd;
                 strip(c, s, e, 0, 1, w0 + 3 * dd, w1 + 2 * dd, 0xCC111111);
                 strip(c, s, e, 0, 1, w0, w1, 0xF0FFFFFF);
-                // dolum: biten hat, yürünen hat, sonuç
                 if (phase == RESULT && data != null && data.grid != null) {
                     int bins = 40;
                     for (int k = 0; k < bins; k++) {
@@ -585,7 +619,7 @@ public class ArActivity extends Activity implements SensorEventListener {
                         strip(c, s, e, k / (float) bins, (k + 1f) / bins, w0 + dd, w1 + dd, ScanData.color(v, R));
                     }
                 } else if (data != null && (data.done[li] || (phase == SCAN && li == lane && laneState == WALK))) {
-                    float[] bv = new float[40]; int[] bc = new int[40]; float top = 0;
+                    float[] bv = new float[40]; int[] bc = new int[40]; float top;
                     if (data.done[li]) {
                         for (float[] q : data.pts[li]) { int k = Math.min(39, (int) (q[0] / laneLen * 40)); bv[k] += q[1]; bc[k]++; }
                         top = 1;
@@ -606,8 +640,18 @@ public class ArActivity extends Activity implements SensorEventListener {
                 if (data != null && data.done[li]) rc = Ui.GREEN;
                 ring(c, s[0], s[1], rc, data != null && data.done[li] ? "✓" : String.valueOf(li + 1));
             }
+            if (phase == DRAWN || phase == PHOTO) {   // ayar tutamaçları
+                handle(c, getWidth() / 2f + dx, baseY() + dy, "↕");
+                float[] a = endOf(nLanes - 1), b = startOf(nLanes - 1);
+                handle(c, a[0] + 22 * dd, a[1], "↔"); handle(c, b[0] + 34 * dd, b[1], "↔");
+            }
         }
-        int laneAt(int col) { return side > 0 ? col : nLanes - 1 - col; }
+        void handle(Canvas c, float x, float y, String t) {
+            float dd = d();
+            p.setStyle(Paint.Style.FILL); p.setColor(Ui.GOLD); c.drawCircle(x, y, 13 * dd, p);
+            p.setColor(0xFF1A1410); p.setTextAlign(Paint.Align.CENTER); p.setTextSize(15 * dd); p.setFakeBoldText(true);
+            c.drawText(t, x, y + 5 * dd, p);
+        }
         void strip(Canvas c, float[] s, float[] e, float a, float b, float w0, float w1, int color) {
             float ax = s[0] + (e[0] - s[0]) * a, ay = s[1] + (e[1] - s[1]) * a, bx = s[0] + (e[0] - s[0]) * b, by = s[1] + (e[1] - s[1]) * b;
             float wa = w0 + (w1 - w0) * a, wb = w0 + (w1 - w0) * b;
@@ -696,6 +740,14 @@ public class ArActivity extends Activity implements SensorEventListener {
                 Frame fr = s.update();
                 if (fr.hasDisplayGeometryChanged()) { ndc.position(0); tex.position(0); fr.transformCoordinates2d(Coordinates2d.OPENGL_NORMALIZED_DEVICE_COORDINATES, ndc, Coordinates2d.TEXTURE_NORMALIZED, tex); }
                 if (fr.getTimestamp() == 0) return;
+                com.google.ar.core.Camera cam = fr.getCamera();
+                camTrack = cam.getTrackingState() == TrackingState.TRACKING;
+                if (camTrack) {
+                    float[] t = cam.getPose().getTranslation();
+                    Pose dpo = cam.getDisplayOrientedPose(); float[] zz = dpo.getZAxis(), yy = dpo.getYAxis();
+                    float fx = -zz[0] + yy[0], fz = -zz[2] + yy[2], l = (float) Math.hypot(fx, fz);
+                    synchronized (camP) { System.arraycopy(t, 0, camP, 0, 3); if (l > 1e-3f) { camF[0] = fx / l; camF[2] = fz / l; } }
+                }
                 GLES20.glUseProgram(bgProg);
                 GLES20.glActiveTexture(GLES20.GL_TEXTURE0); GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, bgTex);
                 GLES20.glUniform1i(GLES20.glGetUniformLocation(bgProg, "uTex"), 0);

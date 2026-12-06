@@ -13,11 +13,13 @@ public class MainActivity extends Activity {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setGravity(Gravity.CENTER_HORIZONTAL);
-        root.setBackgroundColor(0xFF06101F);
+        root.setBackgroundColor(0xFF050810);
         root.setPadding(40, 80, 40, 40);
-        root.addView(new LogoView(this, false), new LinearLayout.LayoutParams(-1, -2));
+        ImageView logo = new ImageView(this); logo.setImageResource(R.drawable.bt_logo); logo.setAdjustViewBounds(true);
+        int lw = (int) (getResources().getDisplayMetrics().widthPixels * 0.72f);
+        root.addView(logo, new LinearLayout.LayoutParams(lw, lw));
         TextView t = new TextView(this);
-        t.setText("YERALTI TARAMA"); t.setTextColor(Color.WHITE); t.setTextSize(22); t.setGravity(Gravity.CENTER);
+        t.setText("BT TEKNOLOJİ · YERALTI TARAMA"); t.setTextColor(Color.WHITE); t.setTextSize(22); t.setGravity(Gravity.CENTER);
         t.setPadding(0, 10, 0, 60);
         root.addView(t);
         root.addView(big("AR TARAMA", 0xFF28B84C, ArActivity.class));

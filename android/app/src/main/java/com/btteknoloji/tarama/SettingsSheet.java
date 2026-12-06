@@ -30,7 +30,10 @@ public class SettingsSheet extends Dialog {
         sv.addView(v);
 
         LinearLayout head = new LinearLayout(c); head.setGravity(Gravity.CENTER_VERTICAL);
-        head.addView(new LogoView(c, true));
+        ImageView lg = new ImageView(c); lg.setImageResource(R.drawable.bt_logo);
+        GradientDrawable lb = new GradientDrawable(); lb.setShape(GradientDrawable.OVAL); lb.setColor(0xFF050810); lg.setBackground(lb);
+        lg.setClipToOutline(true); lg.setOutlineProvider(ViewOutlineProvider.BACKGROUND);
+        head.addView(lg, new LinearLayout.LayoutParams(dp(58), dp(58)));
         LinearLayout ht = new LinearLayout(c); ht.setOrientation(LinearLayout.VERTICAL); ht.setPadding(dp(12), 0, 0, 0);
         ht.addView(Ui.text(c, "Tarama Ayarı", 24, Color.WHITE, true));
         ht.addView(Ui.text(c, "Hatları, aralığı ve uzunluğu seçin", 14, 0xFFBFB3A3, false));

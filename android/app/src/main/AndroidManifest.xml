@@ -10,7 +10,7 @@
     </queries>
     <uses-feature android:name="android.hardware.camera.ar" android:required="false"/>
     <uses-feature android:name="android.hardware.sensor.compass" android:required="false"/>
-    <application android:label="BT Tarama" android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+    <application android:label="BT Tarama" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher_round" android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
         <meta-data android:name="com.google.ar.core" android:value="optional"/>
         <activity android:name=".PointerActivity" android:exported="false" android:screenOrientation="portrait"/>
         <activity android:name=".ArActivity" android:exported="false" android:screenOrientation="portrait"
