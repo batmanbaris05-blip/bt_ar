@@ -59,7 +59,7 @@ public class ArActivity extends Activity implements SensorEventListener {
     volatile float smooth, total, base = Float.NaN, noise = 0; volatile boolean has; volatile long lastRead;
     volatile boolean holdPlace = true, atRing; volatile long calibAt, ringAt;
     volatile boolean refCollecting; final java.util.ArrayList<Float> refList = new java.util.ArrayList<>(); long refT0, refShowUntil;
-    volatile boolean soundOn = true, recordingNow = false; long lastTick = 0, lastWarn = 0, lastSay = 0;
+    volatile boolean soundOn = true, guideOn = false, beepOn = false, recordingNow = false; int announcedLane = -1; long lastTick = 0, lastWarn = 0, lastSay = 0;
     TextToSpeech tts; boolean ttsOk;
     // ---- tarama durumu (GL iş parçacığı yazar, arayüz okur)
     volatile int phase = SEARCH, lane = 0; volatile boolean waitRing = true, paused = false;
@@ -256,14 +256,15 @@ public class ArActivity extends Activity implements SensorEventListener {
         v.addView(stepRow(tn, () -> { n[0] = Math.max(2, n[0] - 1); upd.run(); }, () -> { n[0] = Math.min(10, n[0] + 1); upd.run(); }));
         v.addView(stepRow(ts, () -> { s[0] = Math.max(0.25f, s[0] - 0.25f); upd.run(); }, () -> { s[0] = Math.min(1f, s[0] + 0.25f); upd.run(); }));
         v.addView(stepRow(tl, () -> { dl[0] = Math.max(1, dl[0] - 1); upd.run(); }, () -> { dl[0] = Math.min(20, dl[0] + 1); upd.run(); }));
-        CheckBox cs = new CheckBox(this); cs.setText("Sesli rehber ve bip"); cs.setChecked(soundOn); cs.setTextSize(18); v.addView(cs);
+        CheckBox cs = new CheckBox(this); cs.setText("Sesli rehber (uygulama konuşsun)"); cs.setChecked(guideOn); cs.setTextSize(17); v.addView(cs);
+        CheckBox cb = new CheckBox(this); cb.setText("Metal bulunca bip"); cb.setChecked(beepOn); cb.setTextSize(17); v.addView(cb);
         TextView hint = Ui.text(this, "Tamam deyince telefonu yere tutun; zemin bulununca oklar önünüze konur. Her hattın başında \"kalibrasyon\" deyin, sonuna kadar yavaş yürüyün, bip sesinde başa dönün. Elle koymak için ekrana dokunup sürükleyin.", 14, 0xFF555555, false);
         hint.setPadding(0, dp(10), 0, 0); v.addView(hint);
         upd.run();
         holdPlace = true;
         new AlertDialog.Builder(this).setTitle("Tarama ayarı: hat sayısı, aralık, uzunluk").setView(v)
                 .setOnDismissListener(x -> holdPlace = false)
-                .setPositiveButton("Tamam", (d, w) -> { nLanes = n[0]; spacing = s[0]; defLen = dl[0]; soundOn = cs.isChecked(); })
+                .setPositiveButton("Tamam", (d, w) -> { nLanes = n[0]; spacing = s[0]; defLen = dl[0]; guideOn = cs.isChecked(); beepOn = cb.isChecked(); })
                 .setNegativeButton("Vazgeç", null).show();
     }
     LinearLayout stepRow(TextView val, Runnable minus, Runnable plus) {
@@ -354,6 +355,7 @@ public class ArActivity extends Activity implements SensorEventListener {
     void say(String t) { say(t, true); }
     /** Önemli mesajlar sıraya girer; önemsizler konuşma sürerken atlanır (üst üste konuşma olmaz). */
     void say(String t, boolean important) {
+        if (!guideOn) return;
         if (!soundOn || !ttsOk) return;
         if (!important && tts.isSpeaking()) return;
         lastSay = SystemClock.elapsedRealtime();
@@ -371,7 +373,7 @@ public class ArActivity extends Activity implements SensorEventListener {
         smooth = !has ? t : smooth * 0.7f + t * 0.3f; has = true;
         if (refCollecting) synchronized (refList) { refList.add(t); }
         float d = dev();
-        if (recordingNow && !Float.isNaN(d)) {
+        if (recordingNow && beepOn && !Float.isNaN(d)) {
             float a = Math.abs(d), thr = Math.max(2f, noise * 3); long n = SystemClock.elapsedRealtime();
             if (a > thr && n - lastTick > Math.max(90, 700 - a * 30)) { lastTick = n; tone(600 + Math.min(a, 20) * 60, 55); }
         }
@@ -539,6 +541,7 @@ public class ArActivity extends Activity implements SensorEventListener {
                 CrashLog.save(ArActivity.this, t);
             }
         }
+        float[] lastRet; long lastRetT;
         long lastGood, lastCamOk, fpsT0; int frames, fps;
         String trName(TrackingState t) { return t == TrackingState.TRACKING ? "TAKİP" : t == TrackingState.PAUSED ? "BEKLİYOR" : "DURDU"; }
         int planeCount() { int n = 0; for (Plane pl : session.getAllTrackables(Plane.class)) if (pl.getTrackingState() == TrackingState.TRACKING && pl.getSubsumedBy() == null) n++; return n; }
@@ -587,7 +590,8 @@ public class ArActivity extends Activity implements SensorEventListener {
             if (phase == SEARCH) {
                 float[] p = floorAt(fr, vw / 2f, vh / 2f);
                 float fy = floorHeight();
-                if (p != null) reticle(p);
+                if (p != null) { lastRet = p; lastRetT = now; }
+                if (lastRet != null && now - lastRetT < 1200) reticle(lastRet);
                 if (p != null) status = "Başlangıca dokunun, parmağınızı yukarı sürükleyin";
                 // Otomatik yerleştirme: zemin bulununca alan hemen önünüze konur
                 if (p == null) status = "Zemin aranıyor: telefonu bel hizasında tutun, yere doğru yavaşça gezdirin (sarı noktalar çoğalmalı)";
@@ -640,13 +644,7 @@ public class ArActivity extends Activity implements SensorEventListener {
                 if (p != null && dist2(P0, p) < 30f) System.arraycopy(p, 0, P1, 0, 3);
             } else if (a == 3 && phase == DRAG) {
                 float len = dist2(P0, P1);
-                if (len < 0.3f) {
-                    // kısa dokunuş: kameranın baktığı yöne varsayılan boyda alan
-                    float l = (float) Math.hypot(camFwd[0], camFwd[2]);
-                    if (l < 1e-3f) { phase = SEARCH; return; }
-                    P1[0] = P0[0] + camFwd[0] / l * defLen; P1[1] = P0[1]; P1[2] = P0[2] + camFwd[2] / l * defLen;
-                    len = defLen;
-                } else if (len < 0.5f) { phase = SEARCH; shownLen = 0; ui.post(() -> toast("Ok çok kısa. Kısa dokunun ya da en az 50 cm sürükleyin")); return; }
+                if (len < 0.5f) { phase = SEARCH; shownLen = 0; ui.post(() -> toast("Parmağınızı basılı tutup yukarı doğru en az 50 cm sürükleyin")); return; }
                 frameFromPoints();
                 estimated = startEst;
                 makeAnchor(len);
@@ -776,7 +774,7 @@ public class ArActivity extends Activity implements SensorEventListener {
         void startScan() {
             ScanData d = new ScanData(nLanes, spacing, L, side);
             d.base = base; d.noise = noise;
-            data = d; lane = 0; waitRing = true; atRing = false; paused = false; phase = SCAN;
+            data = d; lane = 0; waitRing = true; atRing = false; announcedLane = -1; paused = false; phase = SCAN;
         }
 
         void track(com.google.ar.core.Camera cam) {
@@ -792,9 +790,10 @@ public class ArActivity extends Activity implements SensorEventListener {
                 long now = SystemClock.elapsedRealtime();
                 if (dist < 0.35f) {
                     final int ln = lane + 1;
-                    if (!atRing) {
-                        atRing = true; ringAt = now;
-                        ui.post(() -> { tone(900, 100); vib(80); say("Hat " + ln + " başındasınız. Kalibrasyon deyin"); });
+                    if (!atRing) atRing = true;
+                    if (announcedLane != lane) {     // her hat için sadece bir kez
+                        announcedLane = lane; ringAt = now;
+                        ui.post(() -> { vib(80); say("Hat " + ln + " başı. Kalibrasyon deyin"); });
                     }
                     if (calibAt > ringAt) {
                         waitRing = false; atRing = false;
