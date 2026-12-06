@@ -18,8 +18,8 @@ public class SettingsSheet extends Dialog {
     final Context c; Preview prev;
     static final Locale TR = new Locale("tr", "TR");
 
-    public SettingsSheet(Context ctx, int n, float sp, float len, float step, boolean guide, boolean beep, Done done) {
-        super(ctx); c = ctx; this.n = n; this.sp = sp; this.len = len; this.step = step; this.guide = guide; this.beep = beep;
+    public SettingsSheet(Context ctx, int n0, float sp0, float len0, float step0, boolean guide0, boolean beep0, Done done) {
+        super(ctx); c = ctx; n = n0; sp = sp0; len = len0; step = step0; guide = guide0; beep = beep0;
         requestWindowFeature(Window.FEATURE_NO_TITLE);
         ScrollView sv = new ScrollView(c);
         LinearLayout v = new LinearLayout(c); v.setOrientation(LinearLayout.VERTICAL);
