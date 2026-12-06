@@ -341,7 +341,8 @@ public class ArActivity extends Activity implements SensorEventListener {
         if (r.isEmpty() && ph >= DRAG) r = f("%.1f m\n%d cm ara", laneLen, Math.round(spacing * 100));
         if (now - lastTextUpd > 250) { lastTextUpd = now; setT(statusTxt, s); setT(lenTxt, r); setT(dbgTxt, dbg); }
         setT(pillHat, f("Hat %d / %d", Math.min(nLanes, lane + 1), nLanes) + (ph <= DRAWN ? "  ›" : ""));
-        hint.setVisibility(ph == CAMERA ? View.VISIBLE : View.GONE);
+        hint.setVisibility(ph == CAMERA || (!camTrack && ph != RESULT) ? View.VISIBLE : View.GONE);
+        hint.lost = !camTrack; hint.invalidate();
         retakeBtn.setVisibility(ph == DRAWN ? View.VISIBLE : View.INVISIBLE);
         mini.setVisibility(ph >= DRAWN ? View.VISIBLE : View.INVISIBLE);
         boolean panelOn = panel.getVisibility() == View.VISIBLE;
@@ -383,8 +384,18 @@ public class ArActivity extends Activity implements SensorEventListener {
         HintView(Context c) { super(c); }
         @SuppressLint("ClickableViewAccessibility")
         @Override public boolean onTouchEvent(MotionEvent e) { return false; }
+        boolean lost;
         @Override protected void onDraw(Canvas c) {
             float d = getResources().getDisplayMetrics().density, w = getWidth(), y = getHeight() * 0.68f;
+            if (lost) {
+                p.setStyle(Paint.Style.FILL); p.setColor(0xB0000000); c.drawRoundRect(w * 0.08f, getHeight() * 0.36f, w * 0.92f, getHeight() * 0.52f, 20 * d, 20 * d, p);
+                p.setColor(0xFFFFC04A); p.setTextAlign(Paint.Align.CENTER); p.setTextSize(19 * d); p.setFakeBoldText(true);
+                c.drawText("Kamera yeri göremiyor", w / 2, getHeight() * 0.41f, p);
+                p.setColor(Color.WHITE); p.setTextSize(14 * d); p.setFakeBoldText(false);
+                c.drawText("Telefonu yere eğin, yavaşça gezdirin.", w / 2, getHeight() * 0.45f, p);
+                c.drawText("Işık yeterli ve zemin desenli olmalı.", w / 2, getHeight() * 0.48f, p);
+                if (phase != CAMERA) return;
+            }
             float g = Math.min(w * 0.2f, w * 0.78f / Math.max(1, nLanes - 1)), x0 = w / 2 - g * (nLanes - 1) / 2;
             for (int i = 0; i < nLanes; i++) {
                 float x = x0 + i * g; boolean first = side > 0 ? i == 0 : i == nLanes - 1;
@@ -623,7 +634,7 @@ public class ArActivity extends Activity implements SensorEventListener {
         float[] view = new float[16], proj = new float[16], vp = new float[16], inv = new float[16];
         final float[] batch = new float[7 * 6 * 14000]; int bn;
         final float[] COS = new float[29], SIN = new float[29];
-        float[] P0 = new float[3], P1 = new float[3]; float camY; long fpsT0; int frames, fps;
+        float[] P0 = new float[3], P1 = new float[3]; float camY; volatile float lookDown; long fpsT0; int frames, fps;
 
         @Override public void onSurfaceCreated(GL10 g, EGLConfig c) {
             for (int i = 0; i <= 28; i++) { COS[i] = (float) Math.cos(i * Math.PI * 2 / 28); SIN[i] = (float) Math.sin(i * Math.PI * 2 / 28); }
@@ -667,6 +678,7 @@ public class ArActivity extends Activity implements SensorEventListener {
             if (!tr) { touches.clear(); return; }
             float[] t = cam.getPose().getTranslation(); camY = t[1];
             Pose dpo = cam.getDisplayOrientedPose(); float[] zz = dpo.getZAxis(), yy = dpo.getYAxis();
+            lookDown = -zz[1];
             float fx = -zz[0] + yy[0], fz = -zz[2] + yy[2], l = (float) Math.hypot(fx, fz);
             synchronized (camP) { System.arraycopy(t, 0, camP, 0, 3); if (l > 1e-3f) { camF[0] = fx / l; camF[2] = fz / l; } }
             cam.getViewMatrix(view, 0); cam.getProjectionMatrix(proj, 0, 0.05f, 80f);
@@ -679,8 +691,7 @@ public class ArActivity extends Activity implements SensorEventListener {
             int ph = phase;
             if (ph == DRAG) {
                 setFrame(P0, P1);
-                float len = (float) Math.hypot(P1[0] - P0[0], P1[2] - P0[2]);
-                drawLanes(Math.max(0.05f, len));
+                drawLanes(laneLen);
             } else if (ph >= DRAWN) {
                 if (ph == RESULT) drawHeat(); else drawLanes(laneLen);
             }
@@ -690,8 +701,9 @@ public class ArActivity extends Activity implements SensorEventListener {
 
         void onTouch(Frame fr, int a, float x, float y) {
             if (a == 1 && phase == CAMERA) {
+                if (lookDown > -0.35f) { ui.post(() -> toast("Telefonu yere doğru eğin (ekranda zemin görünsün), sonra basın")); return; }
                 float[] p = floorAt(fr, x, y);
-                if (p == null) { ui.post(() -> toast("Zemine doğru tutun ve tekrar basın")); return; }
+                if (p == null || Math.hypot(p[0] - camP[0], p[2] - camP[2]) > 4f) { ui.post(() -> toast("Yakındaki zemine basın (en fazla 4 m)")); return; }
                 System.arraycopy(p, 0, P0, 0, 3); System.arraycopy(p, 0, P1, 0, 3);
                 phase = DRAG;
             } else if (a == 2 && phase == DRAG) {
@@ -699,10 +711,9 @@ public class ArActivity extends Activity implements SensorEventListener {
                 if (p != null && Math.hypot(p[0] - P0[0], p[2] - P0[2]) < 30) System.arraycopy(p, 0, P1, 0, 3);
             } else if (a == 3 && phase == DRAG) {
                 float len = (float) Math.hypot(P1[0] - P0[0], P1[2] - P0[2]);
-                if (len < 0.5f) {   // kısa basış: baktığı yöne ayardaki uzunlukta
-                    float l = (float) Math.hypot(camF[0], camF[2]);
-                    P1[0] = P0[0] + camF[0] / l * laneLen; P1[2] = P0[2] + camF[2] / l * laneLen;
-                } else laneLen = Math.round(len * 10) / 10f;
+                // sürükleme sadece yönü verir; uzunluk ayardaki değer (yukarı-aşağı sürükleyerek değişir)
+                float ddx = len < 0.3f ? camF[0] : P1[0] - P0[0], ddz = len < 0.3f ? camF[2] : P1[2] - P0[2], l = (float) Math.hypot(ddx, ddz);
+                P1[0] = P0[0] + ddx / l * laneLen; P1[2] = P0[2] + ddz / l * laneLen;
                 setFrame(P0, P1);
                 phase = DRAWN;
                 ui.post(() -> Beeper.tone(1000, 70));
