@@ -56,7 +56,7 @@ function startPt(){return{u:(lane+.5)*G.s,w:back()?G.ny*G.s:0}}
 function nextLane(){lane++;walking=false;if(lane>=G.nx){done=true;[0,.3,.6].forEach(t=>tone(1320,t,.22));tone(1760,.9,.6);if(navigator.vibrate)navigator.vibrate([200,100,200,100,500]);msg('✔ TARAMA BİTTİ · '+G.nx+' hat tamam');results()}else{tone(1500,0,.12);if(navigator.vibrate)navigator.vibrate(200);msg('Hat '+lane+' bitti ✔ '+(zig?'':'BAŞA DÖN: ')+(lane+1)+'. hattın TURUNCU halkası')}}
 function drawMode(on){drawing=on;draft=null;$('dr').classList.toggle('on',on)}
 function reset(){cells.clear();$('res').hidden=true;G=null;lane=0;walking=done=false;seen.clear();drawMode(false);$('set').hidden=false;$('edit').hidden=true;$('pt').hidden=$('dr').hidden=false;msg('Ölçüyü seçin. Halkayı başlangıca getirip IZGARAYI KOY, ya da PARMAKLA ÇİZ')}
-function heading(){const m=view.transform.matrix;let x=-m[8]-m[4]*.3,z=-m[10]-m[6]*.3;const l=Math.hypot(x,z)||1;return[x/l,z/l]}
+function heading(){const m=view.transform.matrix;let x=-m[8]+m[4],z=-m[10]+m[6];const l=Math.hypot(x,z)||1;return[x/l,z/l]}
 function make(o,f,en,boy){const s=S.s/100;cells.clear();lane=0;walking=done=false;G={o,f,r:[-f[1],f[0]],s,en,boy,nx:Math.min(60,Math.max(1,Math.round(en/s))),ny:Math.min(100,Math.max(1,Math.round(boy/s)))};seen.clear()}
 function placed(){drawMode(false);$('pt').hidden=$('dr').hidden=true;$('edit').hidden=false;$('set').hidden=true;info()}
 function info(){msg('Izgara: '+(G.nx*G.s).toFixed(1)+' × '+(G.ny*G.s).toFixed(1)+' m · '+G.nx+' hat')}

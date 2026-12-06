@@ -1,8 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.VIBRATE"/>
+    <uses-permission android:name="android.permission.CAMERA"/>
+    <uses-feature android:name="android.hardware.camera.ar" android:required="false"/>
     <uses-feature android:name="android.hardware.sensor.compass" android:required="false"/>
     <application android:label="BT Tarama" android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+        <meta-data android:name="com.google.ar.core" android:value="optional"/>
+        <activity android:name=".PointerActivity" android:exported="false" android:screenOrientation="portrait"/>
+        <activity android:name=".ArActivity" android:exported="false" android:screenOrientation="portrait"/>
         <activity android:name=".MainActivity" android:exported="true"
                   android:screenOrientation="portrait">
             <intent-filter>
