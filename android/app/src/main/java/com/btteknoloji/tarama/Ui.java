@@ -1,0 +1,109 @@
+package com.btteknoloji.tarama;
+
+import android.content.Context;
+import android.content.res.ColorStateList;
+import android.graphics.*;
+import android.graphics.drawable.GradientDrawable;
+import android.view.Gravity;
+import android.view.View;
+import android.widget.*;
+
+/** Ortak görünüm: koyu zemin, altın vurgu. */
+public final class Ui {
+    public static final int GOLD = 0xFFF2C14E, DARK = 0xF0201813, PANEL = 0xFF14100D, GREEN = 0xFF28D846;
+    private Ui() {}
+
+    public static int dp(Context c, float v) { return Math.round(v * c.getResources().getDisplayMetrics().density); }
+
+    public static GradientDrawable pill(Context c, int fill, int stroke) {
+        GradientDrawable g = new GradientDrawable();
+        g.setColor(fill); g.setCornerRadius(dp(c, 40));
+        if (stroke != 0) g.setStroke(dp(c, 1.5f), stroke);
+        return g;
+    }
+
+    public static TextView text(Context c, String t, float sp, int color, boolean bold) {
+        TextView v = new TextView(c); v.setText(t); v.setTextSize(sp); v.setTextColor(color);
+        if (bold) v.setTypeface(Typeface.DEFAULT_BOLD);
+        return v;
+    }
+
+    public static TextView pillText(Context c, String t, int fill, int textColor, int stroke) {
+        TextView v = text(c, t, 16, textColor, true);
+        v.setBackground(pill(c, fill, stroke)); v.setGravity(Gravity.CENTER);
+        v.setPadding(dp(c, 18), dp(c, 9), dp(c, 18), dp(c, 9));
+        return v;
+    }
+
+    public static SeekBar seek(Context c, int max, int val) {
+        SeekBar s = new SeekBar(c); s.setMax(max); s.setProgress(val);
+        s.setThumbTintList(ColorStateList.valueOf(GOLD));
+        s.setProgressTintList(ColorStateList.valueOf(GOLD));
+        s.setProgressBackgroundTintList(ColorStateList.valueOf(0xFF666666));
+        return s;
+    }
+
+    /** Yuvarlak simge düğmesi */
+    public static class RoundButton extends View {
+        public static final int TARGET = 0, PLAY = 1, PAUSE = 2, NEXT = 3, MIC = 4, CLOSE = 5, REFRESH = 6, CAMERA = 7;
+        int icon; boolean filled, off; final int size;
+        final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        public RoundButton(Context c, int icon, int sizeDp) { super(c); this.icon = icon; size = dp(c, sizeDp); setClickable(true); }
+        public void setIcon(int i) { icon = i; invalidate(); }
+        public void setFilled(boolean f) { filled = f; invalidate(); }
+        public void setOff(boolean o) { off = o; invalidate(); }
+        @Override protected void onMeasure(int w, int h) { setMeasuredDimension(size, size); }
+        @Override protected void onDraw(Canvas c) {
+            float r = size / 2f, cx = r, cy = r, sw = size * 0.035f + 1;
+            p.setStyle(Paint.Style.FILL); p.setColor(filled ? GOLD : 0xFF1A1410); c.drawCircle(cx, cy, r - sw, p);
+            p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(sw); p.setColor(filled ? GOLD : 0xFFEDE6D8); c.drawCircle(cx, cy, r - sw, p);
+            int ic = filled ? 0xFF1A1410 : GOLD; float k = r * 0.42f;
+            p.setColor(ic); p.setStrokeCap(Paint.Cap.ROUND); p.setStrokeWidth(size * 0.06f);
+            Path pt = new Path();
+            switch (icon) {
+                case TARGET:
+                    p.setStyle(Paint.Style.STROKE); c.drawCircle(cx, cy, k * .7f, p);
+                    p.setStyle(Paint.Style.FILL); c.drawCircle(cx, cy, k * .32f, p);
+                    p.setStyle(Paint.Style.STROKE);
+                    c.drawLine(cx - k, cy, cx - k * .75f, cy, p); c.drawLine(cx + k * .75f, cy, cx + k, cy, p);
+                    c.drawLine(cx, cy - k, cx, cy - k * .75f, p); c.drawLine(cx, cy + k * .75f, cx, cy + k, p);
+                    break;
+                case PLAY:
+                    p.setStyle(Paint.Style.FILL);
+                    pt.moveTo(cx - k * .45f, cy - k * .6f); pt.lineTo(cx + k * .65f, cy); pt.lineTo(cx - k * .45f, cy + k * .6f); pt.close(); c.drawPath(pt, p);
+                    break;
+                case PAUSE:
+                    p.setStyle(Paint.Style.FILL);
+                    c.drawRect(cx - k * .5f, cy - k * .55f, cx - k * .15f, cy + k * .55f, p); c.drawRect(cx + k * .15f, cy - k * .55f, cx + k * .5f, cy + k * .55f, p);
+                    break;
+                case NEXT:
+                    p.setStyle(Paint.Style.FILL);
+                    pt.moveTo(cx - k * .55f, cy - k * .5f); pt.lineTo(cx + k * .2f, cy); pt.lineTo(cx - k * .55f, cy + k * .5f); pt.close(); c.drawPath(pt, p);
+                    c.drawRect(cx + k * .3f, cy - k * .5f, cx + k * .5f, cy + k * .5f, p);
+                    break;
+                case MIC:
+                    p.setStyle(Paint.Style.FILL); c.drawRoundRect(cx - k * .28f, cy - k * .75f, cx + k * .28f, cy + k * .15f, k * .28f, k * .28f, p);
+                    p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(size * 0.05f);
+                    c.drawArc(cx - k * .5f, cy - k * .45f, cx + k * .5f, cy + k * .4f, 0, 180, false, p);
+                    c.drawLine(cx, cy + k * .4f, cx, cy + k * .7f, p);
+                    if (off) { p.setColor(0xFFFF5040); c.drawLine(cx - k * .7f, cy - k * .7f, cx + k * .7f, cy + k * .7f, p); }
+                    break;
+                case CLOSE:
+                    p.setStyle(Paint.Style.STROKE); p.setColor(0xFFEDE6D8);
+                    c.drawLine(cx - k * .5f, cy - k * .5f, cx + k * .5f, cy + k * .5f, p); c.drawLine(cx + k * .5f, cy - k * .5f, cx - k * .5f, cy + k * .5f, p);
+                    break;
+                case REFRESH:
+                    p.setStyle(Paint.Style.STROKE);
+                    c.drawArc(cx - k * .6f, cy - k * .6f, cx + k * .6f, cy + k * .6f, 30, 290, false, p);
+                    p.setStyle(Paint.Style.FILL);
+                    pt.moveTo(cx + k * .75f, cy - k * .05f); pt.lineTo(cx + k * .3f, cy - k * .05f); pt.lineTo(cx + k * .6f, cy + k * .4f); pt.close(); c.drawPath(pt, p);
+                    break;
+                case CAMERA:
+                    p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(size * 0.05f);
+                    c.drawRoundRect(cx - k * .75f, cy - k * .45f, cx + k * .75f, cy + k * .55f, k * .15f, k * .15f, p);
+                    c.drawCircle(cx, cy + k * .05f, k * .28f, p);
+                    break;
+            }
+        }
+    }
+}

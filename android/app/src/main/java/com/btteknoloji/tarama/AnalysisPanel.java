@@ -1,0 +1,399 @@
+package com.btteknoloji.tarama;
+
+import android.annotation.SuppressLint;
+import android.content.Context;
+import android.graphics.*;
+import android.graphics.drawable.GradientDrawable;
+import android.view.*;
+import android.widget.*;
+
+import java.util.Locale;
+
+/** Tarama sonu analiz ekranı: Harita, 2D, 3D, Derinlik Analizi, hat profili. */
+public class AnalysisPanel extends FrameLayout {
+    public interface Listener { void onBack(); void onNew(); void onShowCamera(); void onSave(); }
+
+    final Context ctx; final Listener lis;
+    ScanData d; Bitmap snapshot;
+    float gain = 1f, h3d = .2f, shape = 0f; int tab = 1, selLane = 0;
+
+    TextView info, peakTxt, shapeTxt, laneSel, measured;
+    TextView[] tabs = new TextView[4];
+    ImageView snapImg; FrameLayout snapBox;
+    Map2DView map2d; Map3DView map3d; DepthView depth; ProfileView profile;
+    LinearLayout row3d, rowShape;
+    TextView v3d, vGain, vShape;
+
+    static String f(String fmt, Object... a) { return String.format(new Locale("tr", "TR"), fmt, a); }
+
+    public AnalysisPanel(Context c, Listener l) {
+        super(c); ctx = c; lis = l;
+        setBackgroundColor(Ui.PANEL); setClickable(true);
+        ScrollView sv = new ScrollView(c);
+        LinearLayout v = new LinearLayout(c); v.setOrientation(LinearLayout.VERTICAL);
+        int pad = dp(16); v.setPadding(pad, dp(36), pad, dp(24));
+        sv.addView(v); addView(sv, new LayoutParams(-1, -1));
+
+        // başlık
+        LinearLayout head = new LinearLayout(c); head.setGravity(Gravity.CENTER_VERTICAL);
+        TextView back = Ui.text(c, "‹", 40, Color.WHITE, false); back.setPadding(dp(8), 0, dp(16), dp(4));
+        TextView title = Ui.text(c, "Analiz", 26, Color.WHITE, true); title.setGravity(Gravity.CENTER);
+        TextView save = Ui.text(c, "Kaydet", 18, Ui.GOLD, true); save.setPadding(dp(12), dp(8), dp(4), dp(8));
+        head.addView(back); head.addView(title, new LinearLayout.LayoutParams(0, -2, 1f)); head.addView(save);
+        v.addView(head);
+        back.setOnClickListener(x -> lis.onBack());
+        save.setOnClickListener(x -> lis.onSave());
+
+        // sekmeler
+        LinearLayout tr = new LinearLayout(c); tr.setGravity(Gravity.CENTER); tr.setPadding(0, dp(10), 0, dp(10));
+        String[] names = {"Harita", "2D", "3D", "Derinlik Analizi"};
+        for (int i = 0; i < 4; i++) {
+            final int k = i;
+            TextView t = Ui.pillText(c, names[i], 0xFF2A1F17, Color.WHITE, Ui.GOLD);
+            t.setTextSize(i == 3 ? 14 : 16); t.setPadding(dp(i == 3 ? 12 : 16), dp(9), dp(i == 3 ? 12 : 16), dp(9));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2); lp.setMargins(dp(3), 0, dp(3), 0);
+            tr.addView(t, lp); tabs[i] = t;
+            t.setOnClickListener(x -> setTab(k));
+        }
+        v.addView(tr);
+        info = Ui.text(c, "", 18, Color.WHITE, true); info.setGravity(Gravity.CENTER);
+        v.addView(info);
+
+        // içerik
+        FrameLayout content = new FrameLayout(c);
+        content.setBackground(card());
+        int ch = (int) (getResources().getDisplayMetrics().heightPixels * 0.44f);
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(-1, ch); clp.setMargins(0, dp(10), 0, dp(10));
+        v.addView(content, clp);
+        snapBox = new FrameLayout(c);
+        snapImg = new ImageView(c); snapImg.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        snapBox.addView(snapImg, new LayoutParams(-1, -1));
+        TextView camBtn = Ui.pillText(c, "Kamerada göster", 0xE0201813, Ui.GOLD, Ui.GOLD);
+        LayoutParams cbl = new LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL); cbl.bottomMargin = dp(12);
+        snapBox.addView(camBtn, cbl);
+        camBtn.setOnClickListener(x -> lis.onShowCamera());
+        map2d = new Map2DView(c); map3d = new Map3DView(c); depth = new DepthView(c);
+        content.addView(snapBox, new LayoutParams(-1, -1));
+        content.addView(map2d, new LayoutParams(-1, -1));
+        content.addView(map3d, new LayoutParams(-1, -1));
+        content.addView(depth, new LayoutParams(-1, -1));
+
+        // kaydırıcılar
+        v3d = Ui.text(c, "", 16, Color.WHITE, true); vGain = Ui.text(c, "", 16, Color.WHITE, true); vShape = Ui.text(c, "", 16, Color.WHITE, true);
+        row3d = slider("3D yüksekliği", 100, 20, v3d, p -> { h3d = p / 100f; refresh(); });
+        v.addView(row3d);
+        v.addView(slider("Sinyal", 40, 0, vGain, p -> { gain = 1 + p / 10f; refresh(); }));
+        rowShape = slider("Şekil", 100, 0, vShape, p -> { shape = p / 100f; refresh(); });
+        v.addView(rowShape);
+        peakTxt = Ui.text(c, "", 15, Color.WHITE, true); peakTxt.setGravity(Gravity.END);
+        shapeTxt = Ui.text(c, "", 14, 0xFFCCCCCC, false); shapeTxt.setGravity(Gravity.END);
+        v.addView(peakTxt); v.addView(shapeTxt);
+
+        // hat profili
+        LinearLayout pc = new LinearLayout(c); pc.setOrientation(LinearLayout.VERTICAL); pc.setBackground(card());
+        pc.setPadding(dp(14), dp(10), dp(14), dp(10));
+        LinearLayout ph = new LinearLayout(c); ph.setGravity(Gravity.CENTER_VERTICAL);
+        ph.addView(Ui.text(c, "Hat profili", 18, Color.WHITE, true), new LinearLayout.LayoutParams(0, -2, 1f));
+        laneSel = Ui.text(c, "Hat 1 ▾", 18, Color.WHITE, true); laneSel.setPadding(dp(10), dp(6), dp(4), dp(6));
+        ph.addView(laneSel); pc.addView(ph);
+        profile = new ProfileView(c); pc.addView(profile, new LinearLayout.LayoutParams(-1, dp(150)));
+        LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(-1, -2); plp.setMargins(0, dp(12), 0, dp(12));
+        v.addView(pc, plp);
+        laneSel.setOnClickListener(x -> {
+            if (d == null) return;
+            PopupMenu pm = new PopupMenu(c, laneSel);
+            for (int i = 0; i < d.nLanes; i++) pm.getMenu().add(0, i, i, "Hat " + (i + 1));
+            pm.setOnMenuItemClickListener(it -> { selLane = it.getItemId(); refresh(); return true; });
+            pm.show();
+        });
+
+        // alt satır
+        LinearLayout bot = new LinearLayout(c); bot.setGravity(Gravity.CENTER_VERTICAL);
+        measured = Ui.text(c, "", 15, Color.WHITE, true);
+        bot.addView(measured, new LinearLayout.LayoutParams(0, -2, 1f));
+        LinearLayout nb = new LinearLayout(c); nb.setOrientation(LinearLayout.VERTICAL); nb.setGravity(Gravity.CENTER_HORIZONTAL);
+        Ui.RoundButton again = new Ui.RoundButton(c, Ui.RoundButton.REFRESH, 54);
+        nb.addView(again); nb.addView(Ui.text(c, "Yeni tarama", 13, Color.WHITE, true));
+        bot.addView(nb);
+        v.addView(bot);
+        again.setOnClickListener(x -> lis.onNew());
+    }
+
+    interface IntCb { void on(int p); }
+    LinearLayout slider(String label, int max, int val, TextView vt, IntCb cb) {
+        LinearLayout r = new LinearLayout(ctx); r.setGravity(Gravity.CENTER_VERTICAL); r.setPadding(0, dp(6), 0, dp(6));
+        TextView l = Ui.text(ctx, label, 17, Color.WHITE, true); l.setMinWidth(dp(120));
+        SeekBar s = Ui.seek(ctx, max, val);
+        s.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            public void onProgressChanged(SeekBar sb, int p, boolean u) { cb.on(p); }
+            public void onStartTrackingTouch(SeekBar sb) {}
+            public void onStopTrackingTouch(SeekBar sb) {}
+        });
+        vt.setMinWidth(dp(56)); vt.setGravity(Gravity.END);
+        r.addView(l); r.addView(s, new LinearLayout.LayoutParams(0, -2, 1f)); r.addView(vt);
+        return r;
+    }
+
+    GradientDrawable card() {
+        GradientDrawable g = new GradientDrawable(); g.setColor(0xFF1B1612); g.setCornerRadius(dp(18)); g.setStroke(dp(1), 0xFF6E655A); return g;
+    }
+    int dp(float x) { return Ui.dp(ctx, x); }
+
+    public void setData(ScanData data, Bitmap snap) {
+        d = data; snapshot = snap; selLane = d.peakLane; gain = 1f; shape = 0f; h3d = .2f;
+        map2d.cache = null;
+        setTab(snap != null ? 0 : 1);
+    }
+    public void setSnapshot(Bitmap b) { snapshot = b; snapImg.setImageBitmap(b); setTab(0); }
+
+    void setTab(int t) {
+        tab = t;
+        for (int i = 0; i < 4; i++) {
+            boolean on = i == t;
+            tabs[i].setBackground(Ui.pill(ctx, on ? Ui.GOLD : 0xFF2A1F17, Ui.GOLD));
+            tabs[i].setTextColor(on ? 0xFF1A1410 : (i == 3 ? 0xFFF5E6B0 : Color.WHITE));
+        }
+        snapBox.setVisibility(t == 0 ? VISIBLE : GONE);
+        map2d.setVisibility(t == 1 ? VISIBLE : GONE);
+        map3d.setVisibility(t == 2 ? VISIBLE : GONE);
+        depth.setVisibility(t == 3 ? VISIBLE : GONE);
+        row3d.setVisibility(t == 2 ? VISIBLE : GONE);
+        if (t == 0) snapImg.setImageBitmap(snapshot);
+        refresh();
+    }
+
+    void refresh() {
+        if (d == null) return;
+        v3d.setText(f("%d%%", Math.round(h3d * 100)));
+        vGain.setText(f("%.1f×", gain).replace(",0×", "×"));
+        vShape.setText(shape <= 0 ? "Kapalı" : f("%d%%", Math.round(shape * 100)));
+        info.setText(f("%.2f × %.2f m · %d ölçüm", d.length, d.width(), d.count));
+        float pk = d.peak();
+        peakTxt.setText(f("En güçlü %s sinyal · %+.1f µT", pk < 0 ? "mavi" : "kırmızı", pk));
+        laneSel.setText("Hat " + (selLane + 1) + " ▾");
+        measured.setText(f("Ölçülen · %+.1f µT / %+.1f µT", d.vmin, d.vmax));
+        map2d.cache = null; map2d.invalidate(); map3d.invalidate(); depth.invalidate(); profile.invalidate();
+        map2d.computeShape();
+        shapeTxt.setText(shape <= 0 ? "" : (map2d.shapeArea < 0.0001f ? "Şekil boş" :
+                f("Şekil alanı ≈ %.2f m²", map2d.shapeArea) + (map2d.edge ? "\nŞekil ölçüm kenarına ulaşıyor" : "")));
+    }
+
+    boolean inShape(float v) {
+        if (shape <= 0) return false;
+        float pk = d.peak(), thr = d.maxAbs() * (1 - shape);
+        return v * Math.signum(pk) >= thr && Math.abs(v) > 0.01f;
+    }
+
+    // ===================================================== 2D
+    class Map2DView extends View {
+        Bitmap cache; float shapeArea; boolean edge;
+        final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG), bp = new Paint(Paint.FILTER_BITMAP_FLAG);
+        Map2DView(Context c) { super(c); }
+
+        void computeShape() {
+            shapeArea = 0; edge = false;
+            if (d == null || shape <= 0) return;
+            int bw = d.nLanes * 8, bh = Math.min(d.rows, 300);
+            int in = 0;
+            for (int y = 0; y < bh; y++) for (int x = 0; x < bw; x++) {
+                float v = d.at((x + .5f) / bw * d.nLanes - .5f, (y + .5f) / bh * (d.rows - 1));
+                if (inShape(v)) { in++; if (x == 0 || y == 0 || x == bw - 1 || y == bh - 1) edge = true; }
+            }
+            shapeArea = in * (d.width() / bw) * (d.length / bh);
+        }
+
+        Bitmap build() {
+            int bw = Math.min(240, d.nLanes * 24), bh = Math.min(d.rows, 300);
+            float R = d.range(gain);
+            int[] px = new int[bw * bh]; boolean[] m = new boolean[bw * bh];
+            for (int y = 0; y < bh; y++) for (int x = 0; x < bw; x++) {
+                float v = d.at((x + .5f) / bw * d.nLanes - .5f, (1 - (y + .5f) / bh) * (d.rows - 1));
+                px[y * bw + x] = ScanData.color(v, R); m[y * bw + x] = inShape(v);
+            }
+            if (shape > 0) for (int y = 0; y < bh; y++) for (int x = 0; x < bw; x++) {
+                int i = y * bw + x; if (!m[i]) continue;
+                boolean border = x == 0 || y == 0 || x == bw - 1 || y == bh - 1 || !m[i - 1] || !m[i + 1] || !m[i - bw] || !m[i + bw];
+                px[i] = border ? Color.WHITE : ScanData.mix(px[i], Color.WHITE, .25f);
+            }
+            return Bitmap.createBitmap(px, bw, bh, Bitmap.Config.ARGB_8888);
+        }
+
+        @Override protected void onDraw(Canvas c) { if (d != null) render(c, getWidth(), getHeight()); }
+
+        void render(Canvas c, float w, float h) {
+            if (cache == null) cache = build();
+            float W = d.width(), L = d.length, pad = dp(28);
+            float sc = Math.min((w - pad * 2) / W, (h - pad * 2) / L);
+            float rw = W * sc, rh = L * sc, x0 = (w - rw) / 2, y0 = (h - rh) / 2;
+            p.setStyle(Paint.Style.FILL); p.setColor(0x5528D846);
+            p.setMaskFilter(null);
+            RectF r = new RectF(x0, y0, x0 + rw, y0 + rh);
+            c.drawBitmap(cache, null, r, bp);
+            p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(dp(1.2f)); p.setColor(0xDDFFFFFF);
+            c.drawRect(r, p);
+            for (int k = 1; k < d.nLanes; k++) { float x = x0 + rw * k / d.nLanes; c.drawLine(x, y0, x, y0 + rh, p); }
+            p.setStyle(Paint.Style.FILL); p.setColor(0xFFBBBBBB); p.setTextSize(dp(11));
+            p.setTextAlign(Paint.Align.LEFT);
+            c.drawText(f("%.2f m", L), x0 + rw + dp(4), y0 + dp(10), p);
+            c.drawText("0", x0 + rw + dp(4), y0 + rh, p);
+            p.setTextAlign(Paint.Align.CENTER);
+            c.drawText("▲ başlangıç", x0 + rw / 2, y0 + rh + dp(16), p);
+        }
+    }
+
+    // ===================================================== 3D
+    class Map3DView extends View {
+        float yaw = .35f, pitch = .95f, lx, ly;
+        final Paint p = new Paint(), lp = new Paint(Paint.ANTI_ALIAS_FLAG);
+        final Path path = new Path();
+        Map3DView(Context c) { super(c); }
+
+        @SuppressLint("ClickableViewAccessibility")
+        @Override public boolean onTouchEvent(MotionEvent e) {
+            if (e.getAction() == MotionEvent.ACTION_DOWN) { lx = e.getX(); ly = e.getY(); getParent().requestDisallowInterceptTouchEvent(true); return true; }
+            if (e.getAction() == MotionEvent.ACTION_MOVE) {
+                yaw += (e.getX() - lx) * 0.01f; pitch = Math.max(0f, Math.min(1.45f, pitch + (e.getY() - ly) * 0.006f));
+                lx = e.getX(); ly = e.getY(); invalidate();
+            }
+            return true;
+        }
+
+        @Override protected void onDraw(Canvas c) {
+            if (d == null) return;
+            int C = d.nLanes * 4, Rr = Math.min(d.rows, 70);
+            float W = d.width(), L = d.length, R = d.range(gain), M = Math.max(W, L);
+            float[][] v = new float[C][Rr], X = new float[C][Rr], Y = new float[C][Rr], Z = new float[C][Rr];
+            float ca = (float) Math.cos(yaw), sa = (float) Math.sin(yaw), cb = (float) Math.cos(pitch), sb = (float) Math.sin(pitch);
+            float sc = Math.min(getWidth(), getHeight()) * 0.8f / M, cx = getWidth() / 2f, cy = getHeight() / 2f;
+            for (int i = 0; i < C; i++) for (int j = 0; j < Rr; j++) {
+                float val = d.at((i + .5f) / C * d.nLanes - .5f, j / (float) (Rr - 1) * (d.rows - 1));
+                v[i][j] = val;
+                float x = (i + .5f) / C * W - W / 2, y = j / (float) (Rr - 1) * L - L / 2;
+                float z = Math.max(-1.5f, Math.min(1.5f, val / R)) * h3d * M * 0.35f;
+                float x1 = x * ca - y * sa, y1 = x * sa + y * ca;
+                X[i][j] = cx + x1 * sc; Y[i][j] = cy - (y1 * cb + z * sb) * sc; Z[i][j] = y1 * sb - z * cb;
+            }
+            int nq = (C - 1) * (Rr - 1);
+            // derinliğe göre sırala (uzak önce)
+            Integer[] idx = new Integer[nq];
+            final float[] dv = new float[nq];
+            int k = 0;
+            for (int i = 0; i < C - 1; i++) for (int j = 0; j < Rr - 1; j++) { dv[k] = Z[i][j] + Z[i + 1][j] + Z[i][j + 1] + Z[i + 1][j + 1]; idx[k] = k; k++; }
+            java.util.Arrays.sort(idx, (a, b) -> Float.compare(dv[b], dv[a]));
+            p.setAntiAlias(false);
+            for (int q : idx) {
+                int i = q / (Rr - 1), j = q % (Rr - 1);
+                float val = (v[i][j] + v[i + 1][j] + v[i][j + 1] + v[i + 1][j + 1]) / 4;
+                int col = ScanData.color(val, R);
+                if (inShape(val)) col = ScanData.mix(col, Color.WHITE, .35f);
+                path.reset();
+                path.moveTo(X[i][j], Y[i][j]); path.lineTo(X[i + 1][j], Y[i + 1][j]); path.lineTo(X[i + 1][j + 1], Y[i + 1][j + 1]); path.lineTo(X[i][j + 1], Y[i][j + 1]); path.close();
+                p.setStyle(Paint.Style.FILL); p.setColor(col); c.drawPath(path, p);
+                p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(1.2f); p.setColor(ScanData.mix(col, Color.BLACK, .18f)); c.drawPath(path, p);
+            }
+            // hat sınırları
+            lp.setStyle(Paint.Style.STROKE); lp.setStrokeWidth(dp(1.2f)); lp.setColor(0xCCFFFFFF);
+            for (int b = 0; b <= d.nLanes; b++) {
+                int i = Math.min(C - 1, b * 4 - (b == d.nLanes ? 1 : 0)); if (b == 0) i = 0;
+                path.reset(); path.moveTo(X[i][0], Y[i][0]);
+                for (int j = 1; j < Rr; j++) path.lineTo(X[i][j], Y[i][j]);
+                c.drawPath(path, lp);
+            }
+            lp.setStyle(Paint.Style.FILL); lp.setColor(0xFFBBBBBB); lp.setTextSize(dp(11)); lp.setTextAlign(Paint.Align.CENTER);
+            c.drawText("Döndürmek için sürükleyin", getWidth() / 2f, getHeight() - dp(8), lp);
+        }
+    }
+
+    // ===================================================== Hat profili
+    class ProfileView extends View {
+        final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        ProfileView(Context c) { super(c); }
+        @Override protected void onDraw(Canvas c) {
+            if (d == null) return;
+            drawProfile(c, getWidth(), getHeight(), d.grid[selLane], -1, -1, p);
+        }
+    }
+
+    /** Ortak profil çizimi; hl/hr >= 0 ise yarı-genişlik işaretleri */
+    void drawProfile(Canvas c, float w, float h, float[] g, float hl, float hr, Paint p) {
+        float lo = Math.min(d.vmin, -1f), hi = Math.max(d.vmax, 1f), R = d.range(gain);
+        float l = dp(8), r = w - dp(8), t = dp(8), b = h - dp(22);
+        p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(dp(1)); p.setColor(0xFF8A8278);
+        for (int i = 0; i <= 4; i++) { float x = l + (r - l) * i / 4f; c.drawLine(x, t, x, b, p); }
+        float yz = b - (0 - lo) / (hi - lo) * (b - t);
+        p.setColor(0xFF4E9A70); c.drawLine(l, yz, r, yz, p);
+        p.setStrokeWidth(dp(2.5f));
+        int n = g.length; int mi = 0;
+        for (int i = 0; i < n - 1; i++) {
+            float x0 = l + (r - l) * i / (n - 1f), x1 = l + (r - l) * (i + 1) / (n - 1f);
+            float y0 = b - (g[i] - lo) / (hi - lo) * (b - t), y1 = b - (g[i + 1] - lo) / (hi - lo) * (b - t);
+            p.setColor(ScanData.mix(ScanData.color(g[i], R), Color.WHITE, .3f)); c.drawLine(x0, y0, x1, y1, p);
+            if (Math.abs(g[i + 1]) > Math.abs(g[mi])) mi = i + 1;
+        }
+        float xm = l + (r - l) * mi / (n - 1f), ym = b - (g[mi] - lo) / (hi - lo) * (b - t);
+        p.setStyle(Paint.Style.FILL); p.setColor(Color.WHITE); c.drawCircle(xm, ym, dp(5), p);
+        p.setColor(0xFF1B1612); c.drawCircle(xm, ym, dp(2.5f), p);
+        if (hl >= 0 && hr >= 0) {
+            p.setColor(Ui.GOLD); p.setStrokeWidth(dp(1.5f)); p.setStyle(Paint.Style.STROKE);
+            float xa = l + (r - l) * hl / d.length, xb = l + (r - l) * hr / d.length, yh = b - (g[mi] / 2 - lo) / (hi - lo) * (b - t);
+            c.drawLine(xa, yh, xb, yh, p); c.drawLine(xa, yh - dp(6), xa, yh + dp(6), p); c.drawLine(xb, yh - dp(6), xb, yh + dp(6), p);
+        }
+        p.setStyle(Paint.Style.FILL); p.setColor(Color.WHITE); p.setTextSize(dp(13)); p.setFakeBoldText(true);
+        p.setTextAlign(Paint.Align.LEFT); c.drawText("0", l, h - dp(4), p);
+        p.setTextAlign(Paint.Align.RIGHT); c.drawText(Math.round(d.length * 100) + " cm", r, h - dp(4), p);
+        p.setFakeBoldText(false);
+    }
+
+    // ===================================================== Derinlik
+    class DepthView extends View {
+        final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        DepthView(Context c) { super(c); }
+        @Override protected void onDraw(Canvas c) {
+            if (d == null) return;
+            float[] g = d.grid[d.peakLane]; int r0 = d.peakRow; float P = g[r0], half = P / 2, sg = Math.signum(P);
+            float xl = -1, xr = -1;
+            for (int r = r0; r > 0; r--) if ((g[r - 1] - half) * sg <= 0) { float t = (g[r] - half) / (g[r] - g[r - 1]); xl = (r - t) * ScanData.BIN; break; }
+            for (int r = r0; r < g.length - 1; r++) if ((g[r + 1] - half) * sg <= 0) { float t = (g[r] - half) / (g[r] - g[r + 1]); xr = (r + t) * ScanData.BIN; break; }
+            float hph = d.phoneHeight();
+            String main, det;
+            float minSig = Math.max(2.5f, d.noise * 4);
+            if (Math.abs(P) < minSig) {
+                main = "Belirgin sinyal yok"; det = f("En güçlü değer %+.1f µT, gürültüye yakın. Derinlik hesaplanmadı.", P);
+                xl = xr = -1;
+            } else if (xl < 0 || xr < 0) {
+                main = "Anomali alan kenarına taşıyor"; det = "Derinlik için alanı bu yöne genişletip tekrar tarayın.";
+            } else {
+                float x2 = (xr - xl) / 2, zMin = 1.3f * x2 - hph, zMax = 2.0f * x2 - hph;
+                if (zMax <= 0.05f) main = "Kaynak yüzeye çok yakın (0–10 cm)";
+                else main = f("Tahmini derinlik: %d–%d cm", Math.round(Math.max(0, zMin) * 100), Math.round(zMax * 100));
+                det = f("Yarım genişlik %.0f cm · sensör yüksekliği %.2f m (AR ile ölçüldü)", x2 * 100, hph);
+            }
+            String where = f("Hat %d, %.2f m · %+.1f µT", d.peakLane + 1, r0 * ScanData.BIN, P);
+            p.setColor(Ui.GOLD); p.setTextSize(dp(20)); p.setFakeBoldText(true); p.setTextAlign(Paint.Align.CENTER);
+            float cx = getWidth() / 2f, y = dp(34);
+            c.drawText(main, cx, y, p);
+            p.setFakeBoldText(false); p.setColor(Color.WHITE); p.setTextSize(dp(13));
+            c.drawText(where, cx, y + dp(24), p);
+            c.drawText(det, cx, y + dp(44), p);
+            p.setColor(0xFFAAAAAA); p.setTextSize(dp(11));
+            c.drawText("Kaba tahmindir (±%50). Telefon sensörü sınırlıdır; fluxgate ile doğrulayın.", cx, y + dp(62), p);
+            c.save(); c.translate(0, y + dp(76));
+            drawProfile(c, getWidth(), getHeight() - y - dp(84), g, xl, xr, p);
+            c.restore();
+        }
+    }
+
+    /** Kaydetmek için 2D harita görüntüsü */
+    public Bitmap render2D() {
+        Bitmap b = Bitmap.createBitmap(1080, 1500, Bitmap.Config.ARGB_8888);
+        Canvas c = new Canvas(b); c.drawColor(Ui.PANEL);
+        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG); p.setColor(Color.WHITE); p.setTextSize(44); p.setFakeBoldText(true); p.setTextAlign(Paint.Align.CENTER);
+        c.drawText("BT TEKNOLOJİ · Tarama", 540, 80, p);
+        p.setTextSize(32); p.setFakeBoldText(false);
+        c.drawText(f("%.2f × %.2f m · %d ölçüm · %+.1f / %+.1f µT", d.length, d.width(), d.count, d.vmin, d.vmax), 540, 130, p);
+        map2d.cache = null;
+        c.save(); c.translate(0, 160); map2d.render(c, 1080, 1300); c.restore();
+        map2d.cache = null;
+        return b;
+    }
+}

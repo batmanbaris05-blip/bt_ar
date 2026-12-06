@@ -1,0 +1,126 @@
+package com.btteknoloji.tarama;
+
+import android.graphics.Color;
+
+import java.util.ArrayList;
+import java.util.Locale;
+
+/** Bir taramanın tüm verisi: hatlar, ölçümler ve 5 cm'lik ızgara. */
+public class ScanData {
+    public static final float BIN = 0.05f;
+
+    public final int nLanes, side, rows;
+    public final float spacing, length;
+    public final ArrayList<float[]>[] pts;          // her hat: {mesafe_m, fark_uT, yanal_m}
+    public final float[][] sum; public final int[][] cnt;
+    public final float[] maxS; public final boolean[] done;
+    public float base, noise;
+    public int count;
+    float hSum; int hN;
+
+    // build() sonrası
+    public float[][] grid;                          // [hat][satır]
+    public float vmin, vmax; public int peakLane, peakRow;
+
+    @SuppressWarnings("unchecked")
+    public ScanData(int n, float spacing, float length, int side) {
+        this.nLanes = n; this.spacing = spacing; this.length = length; this.side = side;
+        rows = Math.max(2, (int) Math.ceil(length / BIN) + 1);
+        pts = new ArrayList[n];
+        for (int i = 0; i < n; i++) pts[i] = new ArrayList<>();
+        sum = new float[n][rows]; cnt = new int[n][rows];
+        maxS = new float[n]; done = new boolean[n];
+    }
+
+    public int row(float s) { return Math.max(0, Math.min(rows - 1, Math.round(s / BIN))); }
+
+    public void add(int lane, float s, float v, float u, float h) {
+        s = Math.max(0, Math.min(length, s));
+        pts[lane].add(new float[]{s, v, u});
+        int r = row(s); sum[lane][r] += v; cnt[lane][r]++;
+        if (s > maxS[lane]) maxS[lane] = s;
+        count++; hSum += h; hN++;
+    }
+
+    public float phoneHeight() { return hN > 0 ? hSum / hN : 0.8f; }
+    public float width() { return nLanes * spacing; }
+    /** Ekranda soldan sağa sütun -> hat numarası */
+    public int laneAtCol(int c) { return side > 0 ? c : nLanes - 1 - c; }
+    public boolean hasLane(int l) { return !pts[l].isEmpty(); }
+
+    public void build() {
+        grid = new float[nLanes][rows];
+        boolean[] ok = new boolean[nLanes];
+        for (int l = 0; l < nLanes; l++) {
+            float[] g = grid[l]; int prev = -1;
+            for (int r = 0; r < rows; r++) {
+                if (cnt[l][r] == 0) { g[r] = Float.NaN; continue; }
+                g[r] = sum[l][r] / cnt[l][r];
+                if (prev < 0) for (int k = 0; k < r; k++) g[k] = g[r];
+                else for (int k = prev + 1; k < r; k++) { float t = (k - prev) / (float) (r - prev); g[k] = g[prev] * (1 - t) + g[r] * t; }
+                prev = r;
+            }
+            if (prev >= 0) { for (int k = prev + 1; k < rows; k++) g[k] = g[prev]; ok[l] = true; }
+        }
+        for (int l = 0; l < nLanes; l++) if (!ok[l]) {
+            int best = -1;
+            for (int d = 1; d < nLanes && best < 0; d++) {
+                if (l - d >= 0 && ok[l - d]) best = l - d; else if (l + d < nLanes && ok[l + d]) best = l + d;
+            }
+            for (int r = 0; r < rows; r++) grid[l][r] = best < 0 ? 0 : grid[best][r];
+        }
+        vmin = 0; vmax = 0; float pk = -1;
+        for (int l = 0; l < nLanes; l++) for (int r = 0; r < rows; r++) {
+            float v = grid[l][r];
+            vmin = Math.min(vmin, v); vmax = Math.max(vmax, v);
+            if (ok[l] && Math.abs(v) > pk) { pk = Math.abs(v); peakLane = l; peakRow = r; }
+        }
+    }
+
+    public float maxAbs() { return Math.max(Math.abs(vmin), Math.abs(vmax)); }
+    public float peak() { return grid[peakLane][peakRow]; }
+    /** Renk ölçeği için aralık: gürültü seviyesinin altına inmez. */
+    public float range(float gain) { return Math.max(maxAbs(), Math.max(3f, noise * 4)) / gain; }
+
+    /** cx: 0..nLanes-1 (soldan sağa sütun), ry: 0..rows-1 (başlangıçtan) */
+    public float at(float cx, float ry) {
+        cx = Math.max(0, Math.min(nLanes - 1, cx)); ry = Math.max(0, Math.min(rows - 1, ry));
+        int c0 = (int) Math.floor(cx), r0 = (int) Math.floor(ry);
+        int c1 = Math.min(nLanes - 1, c0 + 1), r1 = Math.min(rows - 1, r0 + 1);
+        float fc = cx - c0, fr = ry - r0;
+        float a = grid[laneAtCol(c0)][r0] * (1 - fr) + grid[laneAtCol(c0)][r1] * fr;
+        float b = grid[laneAtCol(c1)][r0] * (1 - fr) + grid[laneAtCol(c1)][r1] * fr;
+        return a * (1 - fc) + b * fc;
+    }
+
+    /** Yeşil = normal, mavi = eksi, sarı/kırmızı = artı */
+    public static int color(float v, float R) {
+        float t = Math.max(-1, Math.min(1, v / R));
+        if (t < 0) {
+            t = -t;
+            return t < .5f ? mix(0xFF28D846, 0xFF1EC8DC, t * 2) : mix(0xFF1EC8DC, 0xFF1428FF, (t - .5f) * 2);
+        }
+        return t < .5f ? mix(0xFF28D846, 0xFFF0DC28, t * 2) : mix(0xFFF0DC28, 0xFFFF321E, (t - .5f) * 2);
+    }
+    static int mix(int a, int b, float t) {
+        return Color.rgb((int) (Color.red(a) + (Color.red(b) - Color.red(a)) * t),
+                (int) (Color.green(a) + (Color.green(b) - Color.green(a)) * t),
+                (int) (Color.blue(a) + (Color.blue(b) - Color.blue(a)) * t));
+    }
+
+    public String csv() {
+        StringBuilder sb = new StringBuilder();
+        sb.append("# BT TEKNOLOJI yeralti tarama\n");
+        sb.append(String.format(Locale.US, "# Alan: %.2f m x %.2f m, hat sayisi %d, hat araligi %.2f m, sensor yuksekligi %.2f m, zemin referansi %.2f uT, gurultu %.2f uT\n",
+                length, width(), nLanes, spacing, phoneHeight(), base, noise));
+        sb.append("Hat,Mesafe_m,Yanal_m,Fark_uT\n");
+        for (int l = 0; l < nLanes; l++) for (float[] p : pts[l])
+            sb.append(String.format(Locale.US, "%d,%.3f,%.3f,%.2f\n", l + 1, p[0], p[2], p[1]));
+        if (grid != null) {
+            sb.append("\n# Izgara (5 cm, bos yerler aradegerle dolduruldu)\nHat,Mesafe_m,Fark_uT\n");
+            for (int l = 0; l < nLanes; l++) for (int r = 0; r < rows; r++)
+                sb.append(String.format(Locale.US, "%d,%.2f,%.2f\n", l + 1, r * BIN, grid[l][r]));
+        }
+        return sb.toString();
+    }
+}
