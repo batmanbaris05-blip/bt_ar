@@ -541,7 +541,7 @@ public class ArActivity extends Activity implements SensorEventListener {
                 CrashLog.save(ArActivity.this, t);
             }
         }
-        float[] lastRet; long lastRetT;
+        float[] lastRet; long lastRetT; boolean floorReady;
         long lastGood, lastCamOk, fpsT0; int frames, fps;
         String trName(TrackingState t) { return t == TrackingState.TRACKING ? "TAKİP" : t == TrackingState.PAUSED ? "BEKLİYOR" : "DURDU"; }
         int planeCount() { int n = 0; for (Plane pl : session.getAllTrackables(Plane.class)) if (pl.getTrackingState() == TrackingState.TRACKING && pl.getSubsumedBy() == null) n++; return n; }
@@ -582,6 +582,10 @@ public class ArActivity extends Activity implements SensorEventListener {
             Pose dop = cam.getDisplayOrientedPose(); float[] zz = dop.getZAxis(), yy = dop.getYAxis();
             camFwd[0] = -zz[0] + yy[0]; camFwd[2] = -zz[2] + yy[2];
             camY = cam.getPose().ty(); lastEst = false;
+            long t0 = SystemClock.elapsedRealtime();
+            if (trackSince == 0) trackSince = t0;
+            // zemin "hazır": takip en az 2 sn kesintisiz ve gerçek bir yatay düzlem bulunmuş
+            floorReady = t0 - trackSince >= 2000 && !Float.isNaN(floorHeight());
             float[] touch; while ((touch = touches.poll()) != null) onTouch(fr, (int) touch[0], touch[1], touch[2]);
 
             long now = SystemClock.elapsedRealtime();
@@ -591,10 +595,9 @@ public class ArActivity extends Activity implements SensorEventListener {
                 float[] p = floorAt(fr, vw / 2f, vh / 2f);
                 float fy = floorHeight();
                 if (p != null) { lastRet = p; lastRetT = now; }
-                if (lastRet != null && now - lastRetT < 1200) reticle(lastRet);
-                if (p != null) status = "Başlangıca dokunun, parmağınızı yukarı sürükleyin";
-                // Otomatik yerleştirme: zemin bulununca alan hemen önünüze konur
-                if (p == null) status = "Zemin aranıyor: telefonu bel hizasında tutun, yere doğru yavaşça gezdirin (sarı noktalar çoğalmalı)";
+                if (floorReady && lastRet != null && now - lastRetT < 1200) reticle(lastRet);
+                if (floorReady && p != null) status = "Zemin hazır ✔ Başlangıca dokunun, parmağınızı yukarı sürükleyin";
+                else status = "Zemin tanınıyor… telefonu bel hizasında tutup yere doğru yavaşça gezdirin (sarı noktalar çoğalmalı)";
             } else if (phase == DRAG) {
                 frameFromPoints(); L = dist2(P0, P1); shownLen = L;
                 status = "Bitiş noktasına sürükleyin, sonra bırakın";
@@ -634,6 +637,7 @@ public class ArActivity extends Activity implements SensorEventListener {
 
         // ---------- dokunma: başlangıç + ok
         void onTouch(Frame fr, int a, float x, float y) {
+            if (a == 1 && phase == SEARCH && !floorReady) { ui.post(() -> toast("Zemin henüz hazır değil. \"Zemin hazır ✔\" yazısını bekleyin")); return; }
             if (a == 1 && phase == SEARCH) {
                 float[] p = floorAt(fr, x, y);
                 if (p == null) { ui.post(() -> toast("Orada zemin henüz tanınmadı. Ortadaki beyaz halka görünen yere dokunun")); return; }
