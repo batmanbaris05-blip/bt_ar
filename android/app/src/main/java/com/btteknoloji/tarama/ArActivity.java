@@ -320,11 +320,11 @@ public class ArActivity extends Activity implements SensorEventListener {
             GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4);
             GLES20.glDisableVertexAttribArray(ap); GLES20.glDisableVertexAttribArray(at);
 
-            Camera cam = f.getCamera();
+            com.google.ar.core.Camera cam = f.getCamera();
             if (resetReq) { resetReq = false; if (anchor != null) anchor.detach(); anchor = null; walking = done = false; lane = 0; placedAndWalking = false;
                 ui.post(() -> { setup.setVisibility(View.VISIBLE); bPlace.setVisibility(View.VISIBLE); }); msg = "Yere bakın, halka çıkınca IZGARAYI KOY'a basın"; }
             if (cam.getTrackingState() != TrackingState.TRACKING) { if (anchor == null) msg = "Takip yok: telefonu yavaşça gezdirin"; return; }
-            cam.getViewMatrix(view, 0); cam.getProjectionMatrix(proj, 0, 0.05f, 60f); Matrix.multiplyMM(vp, 0, proj, 0, view, 0);
+            cam.getViewMatrix(view, 0); cam.getProjectionMatrix(proj, 0, 0.05f, 60f); android.opengl.Matrix.multiplyMM(vp, 0, proj, 0, view, 0);
 
             bn = 0;
             if (anchor == null) {
@@ -351,7 +351,7 @@ public class ArActivity extends Activity implements SensorEventListener {
             flush();
         }
 
-        void place(Camera cam, HitResult h) {
+        void place(com.google.ar.core.Camera cam, HitResult h) {
             Pose cp = cam.getPose(); float[] z = cp.getZAxis(), y = cp.getYAxis();
             float fx = -z[0] + y[0], fz = -z[2] + y[2]; float l = (float) Math.hypot(fx, fz); if (l < 1e-4f) { fx = 0; fz = -1; l = 1; } fx /= l; fz /= l;
             double th = Math.atan2(-fx, -fz);
@@ -367,7 +367,7 @@ public class ArActivity extends Activity implements SensorEventListener {
         float[] local(float[] w) { return anchor.getPose().inverse().transformPoint(w); }
         float[] world(float u, float w, float h) { return anchor.getPose().transformPoint(new float[]{u, h, -w}); }
 
-        void track(Camera cam) {
+        void track(com.google.ar.core.Camera cam) {
             if (done) return;
             float[] c = local(cam.getPose().getTranslation()); float u = c[0], w = -c[2];
             float lu = (lane + .5f) * cell, off = u - lu;
