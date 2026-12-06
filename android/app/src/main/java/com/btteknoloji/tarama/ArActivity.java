@@ -98,7 +98,8 @@ public class ArActivity extends Activity implements SensorEventListener {
             return true;
         });
 
-        root.addView(new CrossView(this), new FrameLayout.LayoutParams(-1, -1));
+        startRing = new StartRingView(this);
+        root.addView(startRing, new FrameLayout.LayoutParams(-1, -1));
         refView = new GroundRefView(this); refView.setVisibility(View.GONE);
         root.addView(refView, new FrameLayout.LayoutParams(-1, -1));
 
@@ -323,6 +324,7 @@ public class ArActivity extends Activity implements SensorEventListener {
         }
         int n = ph >= SCAN && data != null ? data.nLanes : nLanes;
         setT(dbgTxt, dbg);
+        startRing.setVisibility(ph == SEARCH ? View.VISIBLE : View.GONE);
         setT(pillHat, f("Hat %d / %d", Math.min(n, lane + 1), n) + (ph <= PLACED ? "  ›" : ""));
         replaceBtn.setVisibility(ph == PLACED ? View.VISIBLE : View.GONE);
         boolean ready = ph == PLACED && !refCollecting;
@@ -470,6 +472,24 @@ public class ArActivity extends Activity implements SensorEventListener {
         }
     }
 
+    StartRingView startRing;
+    /** Açılır açılmaz görünen başlangıç halkası (ekranın alt ortası) */
+    static class StartRingView extends View {
+        final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        StartRingView(Context c) { super(c); }
+        @Override protected void onDraw(Canvas c) {
+            float d = getResources().getDisplayMetrics().density, cx = getWidth() / 2f, cy = getHeight() * 0.66f;
+            p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(7 * d); p.setColor(0xEEFFFFFF);
+            c.drawCircle(cx, cy, 34 * d, p);
+            p.setStrokeWidth(3 * d); p.setColor(0xCCF2C14E);
+            c.drawLine(cx, cy - 50 * d, cx, cy - 120 * d, p);
+            c.drawLine(cx, cy - 120 * d, cx - 12 * d, cy - 104 * d, p); c.drawLine(cx, cy - 120 * d, cx + 12 * d, cy - 104 * d, p);
+            p.setStyle(Paint.Style.FILL); p.setColor(Color.WHITE); p.setTextAlign(Paint.Align.CENTER); p.setTextSize(15 * d); p.setFakeBoldText(true);
+            p.setShadowLayer(4, 0, 0, Color.BLACK);
+            c.drawText("Bas ve ileri sürükle", cx, cy + 62 * d, p);
+        }
+    }
+
     static class GroundRefView extends View {
         int mode; float progress, value, noise;
         final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -568,6 +588,8 @@ public class ArActivity extends Activity implements SensorEventListener {
                 bn = 0; drawLanes(L, data); flush(); return;
             }
             if (!camOk) {
+                boolean down = false; for (float[] t : touches) if (t[0] == 1) down = true;
+                if (down && phase == SEARCH) ui.post(() -> toast("Kamera hazırlanıyor, telefonu 2 saniye yavaşça gezdirip tekrar deneyin"));
                 recordingNow = false; touches.clear();
                 trackSince = 0;
                 String why = reason(cam.getTrackingFailureReason());
@@ -595,9 +617,7 @@ public class ArActivity extends Activity implements SensorEventListener {
                 float[] p = floorAt(fr, vw / 2f, vh / 2f);
                 float fy = floorHeight();
                 if (p != null) { lastRet = p; lastRetT = now; }
-                if (floorReady && lastRet != null && now - lastRetT < 1200) reticle(lastRet);
-                if (floorReady && p != null) status = "Zemin hazır ✔ Başlangıca dokunun, parmağınızı yukarı sürükleyin";
-                else status = "Zemin tanınıyor… telefonu bel hizasında tutup yere doğru yavaşça gezdirin (sarı noktalar çoğalmalı)";
+                status = "Halkaya basın, parmağınızı ileri (yukarı) sürükleyin";
             } else if (phase == DRAG) {
                 frameFromPoints(); L = dist2(P0, P1); shownLen = L;
                 status = "Bitiş noktasına sürükleyin, sonra bırakın";
@@ -637,11 +657,10 @@ public class ArActivity extends Activity implements SensorEventListener {
 
         // ---------- dokunma: başlangıç + ok
         void onTouch(Frame fr, int a, float x, float y) {
-            if (a == 1 && phase == SEARCH && !floorReady) { ui.post(() -> toast("Zemin henüz hazır değil. \"Zemin hazır ✔\" yazısını bekleyin")); return; }
             if (a == 1 && phase == SEARCH) {
                 float[] p = floorAt(fr, x, y);
                 if (p == null) { ui.post(() -> toast("Orada zemin henüz tanınmadı. Ortadaki beyaz halka görünen yere dokunun")); return; }
-                System.arraycopy(p, 0, P0, 0, 3); System.arraycopy(p, 0, P1, 0, 3); floorY = p[1]; startEst = false;
+                System.arraycopy(p, 0, P0, 0, 3); System.arraycopy(p, 0, P1, 0, 3); floorY = p[1]; startEst = lastEst;
                 phase = DRAG;
             } else if (a == 2 && phase == DRAG) {
                 float[] p = rayFloor(x, y, floorY);
@@ -724,7 +743,9 @@ public class ArActivity extends Activity implements SensorEventListener {
                         if (camY - q[1] > 0.25f && h.getDistance() < 8f) { hitPlane = null; return q; }
                     }
                 }
-                return null;
+                // zemin henüz bulunmadı: telefon bel hizasında varsayılır, zemin bulununca kendiliğinden düzelir
+                float[] q = rayFloor(x, y, camY - 1.0f);
+                lastEst = q != null; return q;
             }
             float[] p = rayFloor(x, y, best.getCenterPose().ty());
             if (p != null) hitPlane = best;
