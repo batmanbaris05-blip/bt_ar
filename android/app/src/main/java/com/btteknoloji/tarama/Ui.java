@@ -47,11 +47,11 @@ public final class Ui {
     public static class RoundButton extends View {
         public static final int TARGET = 0, PLAY = 1, PAUSE = 2, NEXT = 3, MIC = 4, CLOSE = 5, REFRESH = 6, CAMERA = 7;
         int icon; boolean filled, off; final int size;
-        final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG); final Path pt = new Path();
         public RoundButton(Context c, int icon, int sizeDp) { super(c); this.icon = icon; size = dp(c, sizeDp); setClickable(true); }
-        public void setIcon(int i) { icon = i; invalidate(); }
-        public void setFilled(boolean f) { filled = f; invalidate(); }
-        public void setOff(boolean o) { off = o; invalidate(); }
+        public void setIcon(int i) { if (icon != i) { icon = i; invalidate(); } }
+        public void setFilled(boolean f) { if (filled != f) { filled = f; invalidate(); } }
+        public void setOff(boolean o) { if (off != o) { off = o; invalidate(); } }
         @Override protected void onMeasure(int w, int h) { setMeasuredDimension(size, size); }
         @Override protected void onDraw(Canvas c) {
             float r = size / 2f, cx = r, cy = r, sw = size * 0.035f + 1;
@@ -59,7 +59,7 @@ public final class Ui {
             p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(sw); p.setColor(filled ? GOLD : 0xFFEDE6D8); c.drawCircle(cx, cy, r - sw, p);
             int ic = filled ? 0xFF1A1410 : GOLD; float k = r * 0.42f;
             p.setColor(ic); p.setStrokeCap(Paint.Cap.ROUND); p.setStrokeWidth(size * 0.06f);
-            Path pt = new Path();
+            pt.reset();
             switch (icon) {
                 case TARGET:
                     p.setStyle(Paint.Style.STROKE); c.drawCircle(cx, cy, k * .7f, p);

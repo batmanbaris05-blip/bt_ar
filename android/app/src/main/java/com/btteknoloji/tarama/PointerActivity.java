@@ -4,149 +4,152 @@ import android.app.Activity;
 import android.content.Context;
 import android.graphics.*;
 import android.hardware.*;
-import android.media.*;
 import android.os.*;
 import android.view.*;
 import android.widget.*;
 
+import java.util.Locale;
+
+/** Pointer: yaklaştıkça eksi/artı değer gösteren yuvarlak gösterge (yeşil = normal, mavi = eksi, kırmızı = artı). */
 public class PointerActivity extends Activity implements SensorEventListener {
-    static final float NOISE = 2f, FULL = 20f;
+    static final Locale TR = new Locale("tr", "TR");
+    static final float RANGE = 20f;
     SensorManager sm; Sensor mag;
-    float smooth = 0, base = Float.NaN, lastTotal = 0; boolean has = false;
-    long lastRead = 0, lastTick = 0, lastBeep = 0;
-    boolean sound = true;
-    float[] hist = new float[20]; int hn = 0;
-    float maxDev = 0;
-    PointerView view; Button bZero, bSound;
+    volatile float smooth, base = Float.NaN, noise = 0; volatile boolean has; volatile long lastRead;
+    float shown = 0, peak = 0;
+    boolean sound = true, collecting; long refT0, lastBeep;
+    final java.util.ArrayList<Float> ref = new java.util.ArrayList<>();
+    Gauge gauge; TextView hint; Ui.RoundButton bRef, bSound;
     Handler h = new Handler(Looper.getMainLooper());
+
+    int dp(float v) { return Ui.dp(this, v); }
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         sm = (SensorManager) getSystemService(SENSOR_SERVICE);
         mag = sm.getDefaultSensor(Sensor.TYPE_MAGNETIC_FIELD);
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(Color.BLACK);
-        view = new PointerView(this);
-        root.addView(view, new LinearLayout.LayoutParams(-1, 0, 1f));
-        LinearLayout row = new LinearLayout(this);
-        row.setGravity(Gravity.CENTER);
-        bZero = btn("SIFIRLA", 0xFF2A6AC0);
-        bSound = btn("SES: AÇIK", 0xFF2A6AC0);
-        Button bMax = btn("EN ÇOK SIFIRLA", 0xFF444444);
-        row.addView(bZero); row.addView(bSound); row.addView(bMax);
-        root.addView(row, new LinearLayout.LayoutParams(-1, -2));
+
+        LinearLayout root = new LinearLayout(this); root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(Ui.PANEL); root.setPadding(dp(16), dp(34), dp(16), dp(18));
+        FrameLayout top = new FrameLayout(this);
+        Ui.RoundButton close = new Ui.RoundButton(this, Ui.RoundButton.CLOSE, 44);
+        top.addView(close, new FrameLayout.LayoutParams(-2, -2, Gravity.START | Gravity.CENTER_VERTICAL));
+        top.addView(Ui.text(this, "Pointer", 24, Color.WHITE, true), new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
+        root.addView(top);
+
+        gauge = new Gauge(this);
+        root.addView(gauge, new LinearLayout.LayoutParams(-1, 0, 1f));
+        hint = Ui.text(this, "", 16, Color.WHITE, true); hint.setGravity(Gravity.CENTER); hint.setLines(2);
+        root.addView(hint);
+
+        LinearLayout bar = new LinearLayout(this); bar.setPadding(0, dp(12), 0, 0);
+        bRef = new Ui.RoundButton(this, Ui.RoundButton.TARGET, 64);
+        bSound = new Ui.RoundButton(this, Ui.RoundButton.MIC, 64);
+        Ui.RoundButton bPeak = new Ui.RoundButton(this, Ui.RoundButton.REFRESH, 64);
+        bar.addView(col(bRef, "Zemin ref."), new LinearLayout.LayoutParams(0, -2, 1f));
+        bar.addView(col(bPeak, "En yüksek sıfırla"), new LinearLayout.LayoutParams(0, -2, 1f));
+        bar.addView(col(bSound, "Ses"), new LinearLayout.LayoutParams(0, -2, 1f));
+        root.addView(bar);
         setContentView(root);
-        bZero.setOnClickListener(v -> {
-            if (hn < 5) { Toast.makeText(this, "Sensör verisi yok", 0).show(); return; }
-            float s = 0; int n = Math.min(hn, hist.length);
-            for (int i = 0; i < n; i++) s += hist[i];
-            base = s / n; maxDev = 0;
-            Toast.makeText(this, "Sıfırlandı. Telefonu hep aynı açıda tutun", 0).show();
-        });
-        bSound.setOnClickListener(v -> { sound = !sound; bSound.setText(sound ? "SES: AÇIK" : "SES: KAPALI"); });
-        bMax.setOnClickListener(v -> maxDev = 0);
+
+        close.setOnClickListener(v -> finish());
+        bRef.setOnClickListener(v -> startRef());
+        bPeak.setOnClickListener(v -> peak = 0);
+        bSound.setOnClickListener(v -> { sound = !sound; bSound.setOff(!sound); });
         h.post(tick);
     }
 
-    Button btn(String t, int c) {
-        Button b = new Button(this);
-        b.setText(t); b.setTextColor(Color.WHITE); b.setBackgroundColor(c);
-        b.setPadding(24, 20, 24, 20);
-        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-2, -2);
-        p.setMargins(8, 8, 8, 24); b.setLayoutParams(p);
-        return b;
+    LinearLayout col(View b, String label) {
+        LinearLayout c = new LinearLayout(this); c.setOrientation(LinearLayout.VERTICAL); c.setGravity(Gravity.CENTER_HORIZONTAL);
+        c.addView(b); TextView l = Ui.text(this, label, 13, Color.WHITE, true); l.setPadding(0, dp(4), 0, 0); c.addView(l); return c;
     }
 
-    @Override protected void onResume() {
-        super.onResume();
-        if (mag != null) sm.registerListener(this, mag, SensorManager.SENSOR_DELAY_GAME);
+    void startRef() {
+        if (!alive()) { Toast.makeText(this, "Manyetik sensör verisi yok", Toast.LENGTH_SHORT).show(); return; }
+        synchronized (ref) { ref.clear(); }
+        refT0 = SystemClock.elapsedRealtime(); collecting = true;
     }
-    @Override protected void onPause() { super.onPause(); sm.unregisterListener(this); }
+    boolean alive() { return mag != null && has && SystemClock.elapsedRealtime() - lastRead < 1000; }
+
+    Runnable tick = new Runnable() { public void run() {
+        long now = SystemClock.elapsedRealtime();
+        if (collecting && now - refT0 >= 3000) {
+            collecting = false; float s = 0, s2 = 0; int n;
+            synchronized (ref) { n = ref.size(); for (float v : ref) { s += v; s2 += v * v; } }
+            if (n >= 10) { base = s / n; noise = (float) Math.sqrt(Math.max(0, s2 / n - base * base)); shown = 0; peak = 0; Beeper.tone(1200, 120); }
+        }
+        boolean ok = alive();
+        float d = Float.isNaN(base) ? 0 : smooth - base;
+        shown = shown * 0.6f + d * 0.4f;                 // ekranda yumuşak geçiş, titreme yok
+        if (Math.abs(shown) > Math.abs(peak)) peak = shown;
+        gauge.ok = ok; gauge.ready = !Float.isNaN(base); gauge.value = shown; gauge.total = smooth; gauge.peak = peak;
+        gauge.progress = collecting ? Math.min(1f, (now - refT0) / 3000f) : -1; gauge.noise = noise;
+        gauge.invalidate();
+        String t = mag == null ? "Bu telefonda manyetik sensör yok" : !ok ? "Sensör verisi gelmiyor"
+                : collecting ? "Zemin ölçülüyor… telefonu sabit tutun"
+                : Float.isNaN(base) ? "Temiz bir yerde Zemin ref. düğmesine basın" : "Telefonu yere paralel, aynı açıda gezdirin";
+        if (!t.contentEquals(hint.getText())) hint.setText(t);
+        bRef.setFilled(collecting);
+        // ses: sapma büyüdükçe hızlanan ve incelen bip
+        float a = Math.abs(shown), thr = Math.max(1.5f, noise * 3);
+        if (sound && gauge.ready && !collecting && a > thr && now - lastBeep > Math.max(80, 650 - a * 30)) {
+            lastBeep = now; Beeper.tone(500 + Math.min(a, RANGE) * 60, 45);
+        }
+        h.postDelayed(this, 50);
+    }};
 
     @Override public void onSensorChanged(SensorEvent e) {
         float t = (float) Math.sqrt(e.values[0] * e.values[0] + e.values[1] * e.values[1] + e.values[2] * e.values[2]);
-        lastTotal = t; lastRead = SystemClock.elapsedRealtime(); has = true;
-        smooth = hn == 0 ? t : smooth * 0.7f + t * 0.3f;
-        hist[hn % hist.length] = t; hn++;
+        lastRead = SystemClock.elapsedRealtime();
+        smooth = !has ? t : smooth * 0.7f + t * 0.3f; has = true;
+        if (collecting) synchronized (ref) { ref.add(t); }
     }
     @Override public void onAccuracyChanged(Sensor s, int a) {}
+    @Override protected void onResume() { super.onResume(); if (mag != null) sm.registerListener(this, mag, SensorManager.SENSOR_DELAY_GAME); }
+    @Override protected void onPause() { super.onPause(); sm.unregisterListener(this); }
+    @Override protected void onDestroy() { super.onDestroy(); h.removeCallbacksAndMessages(null); }
 
-    Runnable tick = new Runnable() { public void run() {
-        boolean alive = has && SystemClock.elapsedRealtime() - lastRead < 1000;
-        float dev = (alive && !Float.isNaN(base)) ? smooth - base : Float.NaN;
-        if (!Float.isNaN(dev)) {
-            maxDev = Math.max(maxDev, Math.abs(dev));
-            float a = Math.abs(dev); long n = SystemClock.elapsedRealtime();
-            if (a > NOISE && n - lastTick > Math.max(90, 700 - a * 30)) {
-                lastTick = n;
-                if (sound) beep(600 + Math.min(a, FULL) * 60);
-                if (a > FULL * 0.5f && n - lastBeep > 250) { lastBeep = n; vib(); }
-            }
-        }
-        view.set(mag == null ? -1 : (alive ? 1 : 0), lastTotal, dev, maxDev);
-        h.postDelayed(this, 60);
-    }};
-
-    void vib() { Vibrator v = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE); if (v != null) v.vibrate(40); }
-
-    void beep(final float f) {
-        new Thread(() -> {
-            try {
-                int sr = 22050, n = sr / 18; short[] d = new short[n];
-                for (int i = 0; i < n; i++) d[i] = (short) (Math.sin(2 * Math.PI * f * i / sr) * 12000 * (1 - (float) i / n));
-                AudioTrack t = new AudioTrack(AudioManager.STREAM_MUSIC, sr, AudioFormat.CHANNEL_OUT_MONO,
-                        AudioFormat.ENCODING_PCM_16BIT, n * 2, AudioTrack.MODE_STATIC);
-                t.write(d, 0, n); t.play(); Thread.sleep(120); t.release();
-            } catch (Exception ignored) {}
-        }).start();
-    }
-
-    static class PointerView extends View {
-        int state = 0; float total, dev = Float.NaN, max;
-        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
-        PointerView(Context c) { super(c); }
-        void set(int s, float t, float d, float m) { state = s; total = t; dev = d; max = m; invalidate(); }
-        int col(float d) {
-            float a = Math.abs(d);
-            if (a < NOISE) return 0xFF22CC55;
-            float t = Math.min(1, (a - NOISE) / (FULL - NOISE));
-            return d > 0 ? Color.rgb(255, (int) (230 * (1 - t)), 0) : Color.rgb(0, (int) (200 * (1 - t)), 255);
-        }
+    /** Yuvarlak gösterge */
+    static class Gauge extends View {
+        boolean ok, ready; float value, total, peak, progress = -1, noise;
+        final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        final RectF rf = new RectF();
+        Gauge(Context c) { super(c); }
         @Override protected void onDraw(Canvas c) {
-            int w = getWidth(), h = getHeight();
-            c.drawColor(Color.BLACK);
-            p.setTextAlign(Paint.Align.CENTER);
-            p.setColor(0xFF4DB2FF); p.setTextSize(w * 0.05f); p.setFakeBoldText(true);
-            c.drawText("BT TEKNOLOJİ · TARAMA", w / 2f, h * 0.06f, p);
-            String main, sub = "";
-            if (state < 0) main = "SENSÖR YOK";
-            else if (state == 0) main = "VERİ GELMİYOR";
-            else if (Float.isNaN(dev)) { main = String.format("%.1f µT", total); sub = "Boş bir yerde SIFIRLA'ya basın"; }
-            else { main = String.format("%+.1f µT", dev); sub = Math.abs(dev) < NOISE ? "Normal" : "ANOMALİ"; }
-            p.setColor(Float.isNaN(dev) ? Color.WHITE : col(dev)); p.setTextSize(w * 0.17f);
-            c.drawText(main, w / 2f, h * 0.22f, p);
-            p.setTextSize(w * 0.06f); p.setColor(Color.LTGRAY);
-            c.drawText(sub, w / 2f, h * 0.28f, p);
-            // yarım daire ibre
-            float cx = w / 2f, cy = h * 0.70f, r = w * 0.40f;
-            p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(w * 0.035f);
-            RectF rect = new RectF(cx - r, cy - r, cx + r, cy + r);
-            p.setColor(0xFF333333); c.drawArc(rect, 180, 180, false, p);
-            p.setColor(0xFF22CC55); c.drawArc(rect, 270 - 90 * NOISE / FULL, 180 * NOISE / FULL, false, p);
-            if (!Float.isNaN(dev)) {
-                float v = Math.max(-1, Math.min(1, dev / FULL));
-                double ang = Math.toRadians(270 + 90 * v);
-                p.setColor(col(dev)); p.setStrokeWidth(w * 0.025f);
-                c.drawLine(cx, cy, cx + (float) Math.cos(ang) * r * 0.95f, cy + (float) Math.sin(ang) * r * 0.95f, p);
+            float dn = getResources().getDisplayMetrics().density;
+            float cx = getWidth() / 2f, cy = getHeight() / 2f, R = Math.min(getWidth(), getHeight()) * 0.42f;
+            float ringW = R * 0.2f;
+            // dış halka
+            p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(ringW); p.setColor(0x33EDEDF5);
+            c.drawCircle(cx, cy, R, p);
+            int col = !ready ? 0xFF888888 : Math.abs(value) < Math.max(1.5f, noise * 3) ? Ui.GREEN : ScanData.color(value, RANGE);
+            rf.set(cx - R, cy - R, cx + R, cy + R);
+            if (progress >= 0) {
+                p.setColor(0xFFFF9A3C); c.drawArc(rf, -90, 360 * progress, false, p);
+            } else if (ready) {
+                float sweep = Math.max(-1, Math.min(1, value / RANGE)) * 360;
+                p.setColor(col); p.setStrokeCap(Paint.Cap.ROUND); c.drawArc(rf, -90, sweep, false, p); p.setStrokeCap(Paint.Cap.BUTT);
+                // en yüksek işareti
+                float pa = (float) Math.toRadians(-90 + Math.max(-1, Math.min(1, peak / RANGE)) * 360);
+                p.setStrokeWidth(3 * dn); p.setColor(Color.WHITE);
+                c.drawLine(cx + (R - ringW / 2) * (float) Math.cos(pa), cy + (R - ringW / 2) * (float) Math.sin(pa),
+                        cx + (R + ringW / 2) * (float) Math.cos(pa), cy + (R + ringW / 2) * (float) Math.sin(pa), p);
             }
-            p.setStyle(Paint.Style.FILL); p.setColor(Color.WHITE); c.drawCircle(cx, cy, w * 0.025f, p);
-            p.setTextSize(w * 0.045f); p.setColor(Color.GRAY);
-            c.drawText("-" + (int) FULL, cx - r, cy + w * 0.07f, p);
-            c.drawText("+" + (int) FULL, cx + r, cy + w * 0.07f, p);
-            p.setColor(Color.LTGRAY); p.setTextSize(w * 0.05f);
-            c.drawText(String.format("En çok: %.1f µT", max), cx, h * 0.90f, p);
+            // iç daire
+            float r = R * 0.62f;
+            p.setStyle(Paint.Style.FILL); p.setColor(0xFF0D0B09); c.drawCircle(cx, cy, r, p);
+            p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(6 * dn); p.setColor(col); c.drawCircle(cx, cy, r, p);
+            p.setStyle(Paint.Style.FILL); p.setTextAlign(Paint.Align.CENTER); p.setFakeBoldText(true);
+            p.setColor(ready ? col : Color.WHITE);
+            String big = !ok ? "--" : ready ? String.format(TR, "%+.1f", value).replace('-', '−') : String.format(TR, "%.1f", total);
+            p.setTextSize(r * 0.5f); c.drawText(big, cx, cy + r * 0.12f, p);
+            p.setTextSize(r * 0.2f); c.drawText("µT", cx, cy + r * 0.42f, p);
+            p.setFakeBoldText(false); p.setColor(0xFFCCCCCC); p.setTextSize(r * 0.13f);
+            c.drawText(ready ? String.format(TR, "en yüksek %+.1f", peak) : "toplam alan", cx, cy + r * 0.66f, p);
+            // alt açıklama
+            p.setTextSize(13 * dn); p.setColor(0xFFAAAAAA);
+            c.drawText("yeşil = normal   ·   mavi = eksi   ·   kırmızı = artı", cx, cy + R + ringW + 22 * dn, p);
         }
     }
 }

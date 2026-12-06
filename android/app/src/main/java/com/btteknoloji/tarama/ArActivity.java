@@ -77,7 +77,7 @@ public class ArActivity extends Activity implements SensorEventListener {
         sm = (SensorManager) getSystemService(SENSOR_SERVICE);
         mag = sm.getDefaultSensor(Sensor.TYPE_MAGNETIC_FIELD);
         tts = new TextToSpeech(this, st -> {
-            if (st == TextToSpeech.SUCCESS) ttsOk = tts.setLanguage(TR) >= TextToSpeech.LANG_AVAILABLE;
+            if (st == TextToSpeech.SUCCESS) { ttsOk = tts.setLanguage(TR) >= TextToSpeech.LANG_AVAILABLE; tts.setSpeechRate(0.9f); }
         });
 
         FrameLayout root = new FrameLayout(this);
@@ -132,9 +132,11 @@ public class ArActivity extends Activity implements SensorEventListener {
         bottom = new LinearLayout(this); bottom.setOrientation(LinearLayout.VERTICAL); bottom.setBackgroundColor(Ui.DARK);
         bottom.setPadding(dp(12), dp(12), dp(12), dp(18));
         LinearLayout st = new LinearLayout(this); st.setGravity(Gravity.CENTER);
-        statusTxt = Ui.text(this, "", 17, Color.WHITE, true); statusTxt.setGravity(Gravity.CENTER); statusTxt.setMaxLines(2);
-        lenTxt = Ui.text(this, "", 17, Color.WHITE, true); lenTxt.setPadding(dp(12), 0, 0, 0);
-        st.addView(statusTxt); st.addView(lenTxt);
+        statusTxt = Ui.text(this, "", 16, Color.WHITE, true); statusTxt.setGravity(Gravity.CENTER); statusTxt.setLines(2);
+        statusTxt.setFontFeatureSettings("tnum");
+        lenTxt = Ui.text(this, "", 16, Color.WHITE, true); lenTxt.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+        lenTxt.setFontFeatureSettings("tnum");
+        st.addView(statusTxt, new LinearLayout.LayoutParams(0, -2, 1f)); st.addView(lenTxt, new LinearLayout.LayoutParams(dp(78), -2));
         bottom.addView(st);
         LinearLayout btns = new LinearLayout(this); btns.setPadding(0, dp(10), 0, 0);
         btnRef = new Ui.RoundButton(this, Ui.RoundButton.TARGET, 56);
@@ -216,7 +218,7 @@ public class ArActivity extends Activity implements SensorEventListener {
             case PLACED:
                 if (Float.isNaN(base)) { toast("Önce zemin referansını ayarlayın (hedef düğmesi)"); return; }
                 cmdStart = true; break;
-            case SCAN: paused = !paused; say(paused ? "Duraklatıldı" : "Devam"); break;
+            case SCAN: paused = !paused; say(paused ? "Duraklatıldı" : "Devam", false); break;
             case RESULT: showPanel(); break;
         }
     }
@@ -249,15 +251,18 @@ public class ArActivity extends Activity implements SensorEventListener {
         String s = status;
         if (ph == PLACED) s = refCollecting ? "Zemin ölçülüyor" : Float.isNaN(base) ? "Zemin referansı ayarla" : "Toprak Ayarı Hazır";
         if (mag == null && ph >= PLACED) s = "Bu telefonda manyetik sensör yok";
-        statusTxt.setText(s);
-        lenTxt.setText(shownLen > 0 && ph >= DRAG ? f("%.2f m", shownLen) : "");
+        if (now - lastTextUpd > 300 || !s.startsWith(lastStatusHead(statusTxt))) {
+            lastTextUpd = now;
+            setT(statusTxt, s);
+            setT(lenTxt, shownLen > 0 && ph >= DRAG ? f("%.2f m", shownLen) : "");
+        }
         int n = ph >= SCAN && data != null ? data.nLanes : nLanes;
-        pillHat.setText(f("Hat %d / %d", Math.min(n, lane + 1), n) + (ph <= PLACED ? "  ›" : ""));
+        setT(pillHat, f("Hat %d / %d", Math.min(n, lane + 1), n) + (ph <= PLACED ? "  ›" : ""));
         replaceBtn.setVisibility(ph == PLACED ? View.VISIBLE : View.GONE);
         boolean ready = ph == PLACED && !Float.isNaN(base) && !refCollecting;
         btnStart.setFilled(ready || ph == RESULT);
         btnStart.setIcon(ph == SCAN && !paused ? Ui.RoundButton.PAUSE : Ui.RoundButton.PLAY);
-        startLbl.setText(ph == SCAN ? (paused ? "Devam" : "Duraklat") : ph == RESULT ? "Analiz" : "Başlat");
+        setT(startLbl, ph == SCAN ? (paused ? "Devam" : "Duraklat") : ph == RESULT ? "Analiz" : "Başlat");
         btnRef.setFilled(refCollecting);
         boolean panelOn = panel.getVisibility() == View.VISIBLE;
         camBar.setVisibility(ph == RESULT && !panelOn ? View.VISIBLE : View.GONE);
@@ -265,6 +270,15 @@ public class ArActivity extends Activity implements SensorEventListener {
         ui.postDelayed(this, 100);
     }};
 
+    long lastTextUpd;
+    /** Sadece değiştiyse yaz: gereksiz yeniden düzen = titreme */
+    static void setT(TextView t, String s) { if (!s.contentEquals(t.getText())) t.setText(s); }
+    /** Durum mesajının sayı öncesi kısmı; mesaj türü değişince hemen göster */
+    static String lastStatusHead(TextView t) {
+        String c = t.getText().toString(); int i = 0;
+        while (i < c.length() && !Character.isDigit(c.charAt(i)) && c.charAt(i) != '+' && c.charAt(i) != '-') i++;
+        return c.substring(0, Math.min(i, 6));
+    }
     void showPanel() { if (data != null) { panel.setVisibility(View.VISIBLE); } }
     void hidePanel() { panel.setVisibility(View.GONE); }
     @Override public void onBackPressed() {
@@ -272,23 +286,15 @@ public class ArActivity extends Activity implements SensorEventListener {
     }
 
     // ---- ses
-    void say(String t) {
+    void say(String t) { say(t, true); }
+    /** Önemli mesajlar sıraya girer; önemsizler konuşma sürerken atlanır (üst üste konuşma olmaz). */
+    void say(String t, boolean important) {
         if (!soundOn || !ttsOk) return;
+        if (!important && tts.isSpeaking()) return;
         lastSay = SystemClock.elapsedRealtime();
-        tts.speak(t, TextToSpeech.QUEUE_FLUSH, null, "bt");
+        tts.speak(t, important ? TextToSpeech.QUEUE_ADD : TextToSpeech.QUEUE_FLUSH, null, "bt" + lastSay);
     }
-    void tone(final float fr, final int ms) {
-        if (!soundOn) return;
-        new Thread(() -> {
-            try {
-                int sr = 22050, n = sr * ms / 1000; short[] d = new short[n];
-                for (int i = 0; i < n; i++) d[i] = (short) (Math.sin(2 * Math.PI * fr * i / sr) * 12000 * (1 - (float) i / n));
-                AudioTrack t = new AudioTrack(AudioManager.STREAM_MUSIC, sr, AudioFormat.CHANNEL_OUT_MONO,
-                        AudioFormat.ENCODING_PCM_16BIT, n * 2, AudioTrack.MODE_STATIC);
-                t.write(d, 0, n); t.play(); Thread.sleep(ms + 80); t.release();
-            } catch (Exception ignored) {}
-        }).start();
-    }
+    void tone(final float fr, final int ms) { if (soundOn) Beeper.tone(fr, ms); }
     void vib(long ms) { Vibrator v = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE); if (v != null) v.vibrate(ms); }
 
     // ---- manyetik
@@ -428,6 +434,8 @@ public class ArActivity extends Activity implements SensorEventListener {
         FloatBuffer quad, tex, ndc, vbuf;
         float[] view = new float[16], proj = new float[16], vp = new float[16], inv = new float[16];
         final float[] batch = new float[7 * 6 * 16000]; int bn;
+        final float[] COS = new float[29], SIN = new float[29];
+        { for (int i = 0; i <= 28; i++) { COS[i] = (float) Math.cos(i * Math.PI * 2 / 28); SIN[i] = (float) Math.sin(i * Math.PI * 2 / 28); } }
         // alan çerçevesi
         Anchor anchor; Plane hitPlane;
         float[] P0 = new float[3], P1 = new float[3], O = new float[3], D = {0, 0, -1}, Rt = {1, 0, 0};
@@ -521,9 +529,9 @@ public class ArActivity extends Activity implements SensorEventListener {
                 double th = Math.atan2(-D[0], -D[2]);
                 Pose pose = new Pose(P0, new float[]{0, (float) Math.sin(th / 2), 0, (float) Math.cos(th / 2)});
                 try {
-                    anchor = (hitPlane != null && hitPlane.getTrackingState() == TrackingState.TRACKING) ? hitPlane.createAnchor(pose) : session.createAnchor(pose);
+                    anchor = session.createAnchor(pose); smoothInit = false;
                 } catch (Exception e) {
-                    try { anchor = session.createAnchor(pose); }
+                    try { anchor = hitPlane.createAnchor(pose); smoothInit = false; }
                     catch (Exception e2) { phase = SEARCH; shownLen = 0; ui.post(() -> toast("Alan sabitlenemedi, tekrar deneyin")); return; }
                 }
                 L = Math.round(len * 100) / 100f; shownLen = L;
@@ -573,15 +581,21 @@ public class ArActivity extends Activity implements SensorEventListener {
             Rt[0] = -D[2]; Rt[1] = 0; Rt[2] = D[0];
             System.arraycopy(P0, 0, O, 0, 3);
         }
+        boolean smoothInit;
+        /** Çapadan çerçeve; küçük titremeler yumuşatılır, büyük düzeltmeler hemen uygulanır. */
         void frameFromAnchor() {
             Pose ap = anchor.getPose();
-            float[] o = ap.getTranslation(); System.arraycopy(o, 0, O, 0, 3);
+            float[] o = ap.getTranslation();
             float[] d = ap.rotateVector(new float[]{0, 0, -1}); float l = (float) Math.hypot(d[0], d[2]);
-            D[0] = d[0] / l; D[1] = 0; D[2] = d[2] / l;
+            if (l < 1e-4f) return;
+            float dx = d[0] / l, dz = d[2] / l;
+            float jump = (float) Math.sqrt((o[0] - O[0]) * (o[0] - O[0]) + (o[1] - O[1]) * (o[1] - O[1]) + (o[2] - O[2]) * (o[2] - O[2]));
+            float k = (!smoothInit || jump > 0.3f) ? 1f : 0.15f;
+            smoothInit = true;
+            for (int i = 0; i < 3; i++) O[i] += (o[i] - O[i]) * k;
+            D[0] += (dx - D[0]) * k; D[2] += (dz - D[2]) * k; D[1] = 0;
+            float m = (float) Math.hypot(D[0], D[2]); D[0] /= m; D[2] /= m;
             Rt[0] = -D[2]; Rt[1] = 0; Rt[2] = D[0];
-        }
-        float[] world(float u, float w, float h) {
-            return new float[]{O[0] + Rt[0] * u + D[0] * w, O[1] + h, O[2] + Rt[2] * u + D[2] * w};
         }
         float laneU(int i) { return side * i * spacing; }
 
@@ -621,7 +635,7 @@ public class ArActivity extends Activity implements SensorEventListener {
                 final boolean left = off > 0;
                 status = f("HATTAN SAPMA: %s %d cm", left ? "◀ SOLA" : "SAĞA ▶", Math.round(Math.abs(off) * 100));
                 long n = SystemClock.elapsedRealtime();
-                if (n - lastWarn > 2500) { lastWarn = n; ui.post(() -> { tone(440, 150); say(left ? "Sola" : "Sağa"); }); }
+                if (n - lastWarn > 4000) { lastWarn = n; ui.post(() -> { tone(440, 150); say(left ? "Sola" : "Sağa", false); }); }
                 return;
             }
             recordingNow = true;
@@ -665,8 +679,12 @@ public class ArActivity extends Activity implements SensorEventListener {
         }
 
         // ---------- çizim
+        final float[] ret = new float[3]; boolean retInit;
         void reticle(float[] p) {
-            O[0] = p[0]; O[1] = p[1]; O[2] = p[2]; D[0] = 0; D[2] = -1; Rt[0] = 1; Rt[2] = 0;
+            float jump = (float) Math.hypot(p[0] - ret[0], p[2] - ret[2]);
+            float k = (!retInit || jump > 0.6f) ? 1f : 0.2f; retInit = true;
+            for (int i = 0; i < 3; i++) ret[i] += (p[i] - ret[i]) * k;
+            O[0] = ret[0]; O[1] = ret[1]; O[2] = ret[2]; D[0] = 0; D[2] = -1; Rt[0] = 1; Rt[2] = 0;
             ring(0, 0, .07f, .10f, .005f, 1, 1, 1, .9f);
         }
 
@@ -714,24 +732,24 @@ public class ArActivity extends Activity implements SensorEventListener {
 
         void strip(float u, float w0, float w1, float hw, float h, float r, float g, float b, float a) { quadUV(u - hw, w0, u + hw, w1, h, r, g, b, a); }
         void quadUV(float u0, float w0, float u1, float w1, float h, float r, float g, float b, float a) {
-            float[] p0 = world(u0, w0, h), p1 = world(u1, w0, h), p2 = world(u1, w1, h), p3 = world(u0, w1, h);
-            v(p0, r, g, b, a); v(p1, r, g, b, a); v(p2, r, g, b, a); v(p0, r, g, b, a); v(p2, r, g, b, a); v(p3, r, g, b, a);
+            vx(u0, w0, h, r, g, b, a); vx(u1, w0, h, r, g, b, a); vx(u1, w1, h, r, g, b, a);
+            vx(u0, w0, h, r, g, b, a); vx(u1, w1, h, r, g, b, a); vx(u0, w1, h, r, g, b, a);
         }
         void arrow(float u, float w, float h, float r, float g, float b, float a) {
-            v(world(u - .1f, w - .06f, h), r, g, b, a); v(world(u + .1f, w - .06f, h), r, g, b, a); v(world(u, w + .1f, h), r, g, b, a);
+            vx(u - .1f, w - .06f, h, r, g, b, a); vx(u + .1f, w - .06f, h, r, g, b, a); vx(u, w + .1f, h, r, g, b, a);
         }
         void ring(float u, float w, float r0, float r1, float h, float r, float g, float b, float a) {
             for (int i = 0; i < 28; i++) {
-                double a0 = i / 28.0 * 6.2832, a1 = (i + 1) / 28.0 * 6.2832;
-                float c0 = (float) Math.cos(a0), s0 = (float) Math.sin(a0), c1 = (float) Math.cos(a1), s1 = (float) Math.sin(a1);
-                float[] p0 = world(u + c0 * r0, w + s0 * r0, h), p1 = world(u + c0 * r1, w + s0 * r1, h),
-                        p2 = world(u + c1 * r1, w + s1 * r1, h), p3 = world(u + c1 * r0, w + s1 * r0, h);
-                v(p0, r, g, b, a); v(p1, r, g, b, a); v(p2, r, g, b, a); v(p0, r, g, b, a); v(p2, r, g, b, a); v(p3, r, g, b, a);
+                float c0 = COS[i], s0 = SIN[i], c1 = COS[i + 1], s1 = SIN[i + 1];
+                vx(u + c0 * r0, w + s0 * r0, h, r, g, b, a); vx(u + c0 * r1, w + s0 * r1, h, r, g, b, a); vx(u + c1 * r1, w + s1 * r1, h, r, g, b, a);
+                vx(u + c0 * r0, w + s0 * r0, h, r, g, b, a); vx(u + c1 * r1, w + s1 * r1, h, r, g, b, a); vx(u + c1 * r0, w + s1 * r0, h, r, g, b, a);
             }
         }
-        void v(float[] p, float r, float g, float b, float a) {
+        /** Yerel (yanal u, ileri w, yükseklik h) noktayı doğrudan tampona yazar; her karede çöp üretmez. */
+        void vx(float u, float w, float h, float r, float g, float b, float a) {
             if (bn + 7 > batch.length) return;
-            batch[bn++] = p[0]; batch[bn++] = p[1]; batch[bn++] = p[2]; batch[bn++] = r; batch[bn++] = g; batch[bn++] = b; batch[bn++] = a;
+            batch[bn++] = O[0] + Rt[0] * u + D[0] * w; batch[bn++] = O[1] + h; batch[bn++] = O[2] + Rt[2] * u + D[2] * w;
+            batch[bn++] = r; batch[bn++] = g; batch[bn++] = b; batch[bn++] = a;
         }
         void flush() {
             if (bn == 0) return;
