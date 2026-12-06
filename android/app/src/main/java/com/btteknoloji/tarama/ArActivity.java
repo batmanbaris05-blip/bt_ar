@@ -92,7 +92,7 @@ public class ArActivity extends Activity implements SensorEventListener {
         gl.setOnTouchListener((v, e) -> {
             int a = e.getActionMasked();
             int k = a == MotionEvent.ACTION_DOWN ? 1 : a == MotionEvent.ACTION_MOVE ? 2 : (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) ? 3 : 0;
-            if (k > 0 && phase <= DRAG) touches.add(new float[]{k, e.getX(), e.getY()});
+            if (k > 0 && phase <= PLACED) touches.add(new float[]{k, e.getX(), e.getY()});
             return true;
         });
 
@@ -537,7 +537,9 @@ public class ArActivity extends Activity implements SensorEventListener {
             boolean camOk = cam.getTrackingState() == TrackingState.TRACKING;
             if (!camOk) {
                 recordingNow = false; touches.clear();
-                status = phase == SCAN ? "Takip kayboldu: telefonu yavaşça gezdirin (kayıt durdu)" : "Telefonu yavaşça gezdirin";
+                trackSince = 0;
+                String why = reason(cam.getTrackingFailureReason());
+                status = (phase == SCAN ? "Takip kayboldu (kayıt durdu): " : "AR başlıyor: ") + why;
                 return;
             }
             cam.getViewMatrix(view, 0); cam.getProjectionMatrix(proj, 0, 0.05f, 80f);
@@ -550,10 +552,23 @@ public class ArActivity extends Activity implements SensorEventListener {
             float[] touch; while ((touch = touches.poll()) != null) onTouch(fr, (int) touch[0], touch[1], touch[2]);
 
             if (phase <= DRAG) drawPlanes();
+            long now = SystemClock.elapsedRealtime();
+            if (trackSince == 0) trackSince = now;
             if (phase == SEARCH) {
                 float[] p = floorAt(fr, vw / 2f, vh / 2f);
-                if (p == null) status = "Zemin aranıyor… telefonu yere doğru tutup yavaşça gezdirin";
-                else { status = "Başlangıca dokunun (ya da dokunup oku sürükleyin)"; reticle(p); }
+                float fy = floorHeight();
+                if (p != null) reticle(p);
+                // Otomatik yerleştirme: zemin bulununca alan hemen önünüze konur
+                if (!Float.isNaN(fy)) {
+                    if (floorSince == 0) floorSince = now;
+                    status = "Zemin bulundu, alan konuyor…";
+                    if (now - floorSince > 700 && now - resetAt > 1500) autoPlace(cam, fy, false);
+                } else {
+                    floorSince = 0;
+                    long left = 6000 - (now - trackSince);
+                    status = left > 0 ? "Zemin aranıyor… telefonu yere doğru tutup yavaşça gezdirin" : "Zemin tahmin ediliyor…";
+                    if (left <= 0 && now - resetAt > 1500) autoPlace(cam, cam.getPose().ty() - 1.2f, true);
+                }
             } else if (phase == DRAG) {
                 frameFromPoints(); L = dist2(P0, P1); shownLen = L;
                 status = "Bitiş noktasına sürükleyin, sonra bırakın";
@@ -564,6 +579,14 @@ public class ArActivity extends Activity implements SensorEventListener {
                     recordingNow = false;
                     if (phase == SCAN) status = "Alan takibi kayboldu: başlangıç bölgesine bakın";
                 } else {
+                    if (estimated) {
+                        float fy = floorHeight();
+                        if (!Float.isNaN(fy) && Math.abs(fy - O[1]) > 0.08f) {
+                            Pose old = anchor.getPose(); float[] t = old.getTranslation(); t[1] = fy;
+                            try { Anchor na = session.createAnchor(new Pose(t, old.getRotationQuaternion())); anchor.detach(); anchor = na; smoothInit = false; } catch (Exception ignored) {}
+                            estimated = false;
+                        } else if (!Float.isNaN(fy)) estimated = false;
+                    }
                     frameFromAnchor();
                     if (cmdStart) { cmdStart = false; startScan(); }
                     if (phase == SCAN) {
@@ -579,6 +602,9 @@ public class ArActivity extends Activity implements SensorEventListener {
 
         // ---------- dokunma: başlangıç + ok
         void onTouch(Frame fr, int a, float x, float y) {
+            if (a == 1 && phase == PLACED) {   // yerleşmiş alanı elle yeniden koy
+                if (anchor != null) anchor.detach(); anchor = null; phase = SEARCH;
+            }
             if (a == 1 && phase == SEARCH) {
                 float[] p = floorAt(fr, x, y);
                 if (p == null) { ui.post(() -> toast("Zemin bulunamadı. Telefonu yere doğru tutup gezdirin")); return; }
@@ -597,17 +623,52 @@ public class ArActivity extends Activity implements SensorEventListener {
                     len = defLen;
                 } else if (len < 0.5f) { phase = SEARCH; shownLen = 0; ui.post(() -> toast("Ok çok kısa. Kısa dokunun ya da en az 50 cm sürükleyin")); return; }
                 frameFromPoints();
-                double th = Math.atan2(-D[0], -D[2]);
-                Pose pose = new Pose(P0, new float[]{0, (float) Math.sin(th / 2), 0, (float) Math.cos(th / 2)});
-                try {
-                    anchor = session.createAnchor(pose); smoothInit = false;
-                } catch (Exception e) {
-                    try { anchor = hitPlane.createAnchor(pose); smoothInit = false; }
-                    catch (Exception e2) { phase = SEARCH; shownLen = 0; ui.post(() -> toast("Alan sabitlenemedi, tekrar deneyin")); return; }
-                }
-                L = Math.round(len * 100) / 100f; shownLen = L;
-                phase = PLACED; lane = 0;
-                ui.post(() -> tone(1000, 80));
+                estimated = false;
+                makeAnchor(len);
+            }
+        }
+
+        long trackSince, floorSince, resetAt; boolean estimated;
+        /** Anchor'ı P0 ve D yönüne göre kur, alanı PLACED yap */
+        boolean makeAnchor(float len) {
+            double th = Math.atan2(-D[0], -D[2]);
+            Pose pose = new Pose(P0, new float[]{0, (float) Math.sin(th / 2), 0, (float) Math.cos(th / 2)});
+            try { anchor = session.createAnchor(pose); }
+            catch (Exception e) {
+                try { anchor = hitPlane.createAnchor(pose); }
+                catch (Exception e2) { phase = SEARCH; shownLen = 0; return false; }
+            }
+            smoothInit = false;
+            L = Math.round(len * 100) / 100f; shownLen = L;
+            phase = PLACED; lane = 0;
+            ui.post(() -> { tone(1000, 80); say("Alan hazır. Zemin referansı alın", false); });
+            return true;
+        }
+        /** Önünüze otomatik alan: başlangıç ayağınızın 40 cm önü, yön baktığınız yer */
+        void autoPlace(com.google.ar.core.Camera cam, float fy, boolean est) {
+            float l = (float) Math.hypot(camFwd[0], camFwd[2]); if (l < 1e-3f) return;
+            float fx = camFwd[0] / l, fz = camFwd[2] / l; float[] c = cam.getPose().getTranslation();
+            P0[0] = c[0] + fx * 0.4f; P0[1] = fy; P0[2] = c[2] + fz * 0.4f;
+            P1[0] = P0[0] + fx * defLen; P1[1] = fy; P1[2] = P0[2] + fz * defLen;
+            frameFromPoints(); estimated = est; floorY = fy;
+            makeAnchor(defLen);
+        }
+        /** En büyük yatay zemin düzleminin yüksekliği; yoksa NaN */
+        float floorHeight() {
+            Plane best = null; float area = 0;
+            for (Plane pl : session.getAllTrackables(Plane.class)) {
+                if (pl.getType() != Plane.Type.HORIZONTAL_UPWARD_FACING || pl.getTrackingState() != TrackingState.TRACKING || pl.getSubsumedBy() != null) continue;
+                float ar = pl.getExtentX() * pl.getExtentZ(); if (ar > area) { area = ar; best = pl; }
+            }
+            return best == null || area < 0.05f ? Float.NaN : best.getCenterPose().ty();
+        }
+        String reason(TrackingFailureReason r) {
+            switch (r) {
+                case INSUFFICIENT_LIGHT: return "ışık yetersiz";
+                case EXCESSIVE_MOTION: return "telefonu daha yavaş hareket ettirin";
+                case INSUFFICIENT_FEATURES: return "zeminde desen az, desenli yere tutun";
+                case CAMERA_UNAVAILABLE: return "kamera başka uygulamada, onu kapatın";
+                default: return "telefonu yavaşça gezdirin";
             }
         }
 
@@ -673,7 +734,8 @@ public class ArActivity extends Activity implements SensorEventListener {
         void reset() {
             if (anchor != null) anchor.detach();
             anchor = null; phase = SEARCH; lane = 0; waitRing = true; paused = false; recordingNow = false;
-            data = null; shownLen = 0; touches.clear();
+            data = null; shownLen = 0; touches.clear(); floorSince = 0; estimated = false;
+            resetAt = SystemClock.elapsedRealtime();
         }
 
         // ---------- tarama
