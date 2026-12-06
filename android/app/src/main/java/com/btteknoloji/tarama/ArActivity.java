@@ -634,7 +634,7 @@ public class ArActivity extends Activity implements SensorEventListener {
         float[] view = new float[16], proj = new float[16], vp = new float[16], inv = new float[16];
         final float[] batch = new float[7 * 6 * 14000]; int bn;
         final float[] COS = new float[29], SIN = new float[29];
-        float[] P0 = new float[3], P1 = new float[3]; float camY; volatile float lookDown; long fpsT0; int frames, fps;
+        float[] P0 = new float[3], P1 = new float[3]; boolean dragOK; float camY; volatile float lookDown; long fpsT0; int frames, fps;
 
         @Override public void onSurfaceCreated(GL10 g, EGLConfig c) {
             for (int i = 0; i <= 28; i++) { COS[i] = (float) Math.cos(i * Math.PI * 2 / 28); SIN[i] = (float) Math.sin(i * Math.PI * 2 / 28); }
@@ -704,13 +704,17 @@ public class ArActivity extends Activity implements SensorEventListener {
                 if (lookDown > -0.35f) { ui.post(() -> toast("Telefonu yere doğru eğin (ekranda zemin görünsün), sonra basın")); return; }
                 float[] p = floorAt(fr, x, y);
                 if (p == null || Math.hypot(p[0] - camP[0], p[2] - camP[2]) > 4f) { ui.post(() -> toast("Yakındaki zemine basın (en fazla 4 m)")); return; }
-                System.arraycopy(p, 0, P0, 0, 3); System.arraycopy(p, 0, P1, 0, 3);
+                System.arraycopy(p, 0, P0, 0, 3);
+                // basar basmaz hatlar telefonun baktığı yöne doğru çıksın
+                P1[0] = P0[0] + camF[0] * laneLen; P1[1] = P0[1]; P1[2] = P0[2] + camF[2] * laneLen;
+                setFrame(P0, P1); dragOK = false;
                 phase = DRAG;
             } else if (a == 2 && phase == DRAG) {
                 float[] p = rayFloor(x, y, P0[1]);
-                if (p != null && Math.hypot(p[0] - P0[0], p[2] - P0[2]) < 30) System.arraycopy(p, 0, P1, 0, 3);
+                // parmak en az 30 cm ilerleyince yön parmağa göre döner
+                if (p != null && Math.hypot(p[0] - P0[0], p[2] - P0[2]) > 0.3f && Math.hypot(p[0] - P0[0], p[2] - P0[2]) < 30) { System.arraycopy(p, 0, P1, 0, 3); dragOK = true; }
             } else if (a == 3 && phase == DRAG) {
-                float len = (float) Math.hypot(P1[0] - P0[0], P1[2] - P0[2]);
+                float len = dragOK ? (float) Math.hypot(P1[0] - P0[0], P1[2] - P0[2]) : 0;
                 // sürükleme sadece yönü verir; uzunluk ayardaki değer (yukarı-aşağı sürükleyerek değişir)
                 float ddx = len < 0.3f ? camF[0] : P1[0] - P0[0], ddz = len < 0.3f ? camF[2] : P1[2] - P0[2], l = (float) Math.hypot(ddx, ddz);
                 P1[0] = P0[0] + ddx / l * laneLen; P1[2] = P0[2] + ddz / l * laneLen;
