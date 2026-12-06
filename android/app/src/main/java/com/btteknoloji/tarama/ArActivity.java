@@ -223,7 +223,6 @@ public class ArActivity extends Activity implements SensorEventListener {
                 Config c = new Config(session);
                 c.setPlaneFindingMode(Config.PlaneFindingMode.HORIZONTAL);
                 c.setUpdateMode(Config.UpdateMode.LATEST_CAMERA_IMAGE);
-                c.setInstantPlacementMode(Config.InstantPlacementMode.LOCAL_Y_UP);
                 if (session.isDepthModeSupported(Config.DepthMode.AUTOMATIC)) c.setDepthMode(Config.DepthMode.AUTOMATIC);
                 session.configure(c);
             }
@@ -334,14 +333,11 @@ public class ArActivity extends Activity implements SensorEventListener {
                 lastHit = null; boolean exact = false;
                 for (HitResult h : f.hitTest(vw / 2f, vh * 0.55f)) {
                     Trackable t = h.getTrackable();
-                    if (t instanceof Plane && ((Plane) t).isPoseInPolygon(h.getHitPose()) && ((Plane) t).getType() == Plane.Type.HORIZONTAL_UPWARD_FACING) { lastHit = h; exact = true; break; }
-                }
-                if (lastHit == null) {
-                    try { List<HitResult> ih = f.hitTestInstantPlacement(vw / 2f, vh * 0.55f, 1.2f); if (!ih.isEmpty()) lastHit = ih.get(0); } catch (Exception ignored) {}
+                    if ((t instanceof Plane && ((Plane) t).isPoseInPolygon(h.getHitPose()) && ((Plane) t).getType() == Plane.Type.HORIZONTAL_UPWARD_FACING) || t instanceof DepthPoint) { lastHit = h; exact = true; break; }
                 }
                 if (lastHit == null) msg = "Zemin aranıyor... telefonu yavaşça gezdirin";
                 else {
-                    msg = exact ? "Zemin bulundu. Başlangıca getirip IZGARAYI KOY'a basın" : "Zemin tahmini (kesin değil). IZGARAYI KOY'a basabilirsiniz";
+                    msg = "Zemin bulundu. Başlangıca getirip IZGARAYI KOY'a basın";
                     float[] p = lastHit.getHitPose().getTranslation(); ring(p[0], p[1], p[2], 0.06f, 0.09f, exact ? 1 : 1, exact ? 1 : .8f, exact ? 1 : 0, 0.9f);
                 }
                 if (placeReq) {
