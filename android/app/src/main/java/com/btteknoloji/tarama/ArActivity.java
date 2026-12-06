@@ -223,6 +223,8 @@ public class ArActivity extends Activity implements SensorEventListener {
                 Config c = new Config(session);
                 c.setPlaneFindingMode(Config.PlaneFindingMode.HORIZONTAL);
                 c.setUpdateMode(Config.UpdateMode.LATEST_CAMERA_IMAGE);
+                c.setInstantPlacementMode(Config.InstantPlacementMode.LOCAL_Y_UP);
+                if (session.isDepthModeSupported(Config.DepthMode.AUTOMATIC)) c.setDepthMode(Config.DepthMode.AUTOMATIC);
                 session.configure(c);
             }
             session.resume();
@@ -323,25 +325,29 @@ public class ArActivity extends Activity implements SensorEventListener {
             com.google.ar.core.Camera cam = f.getCamera();
             if (resetReq) { resetReq = false; if (anchor != null) anchor.detach(); anchor = null; walking = done = false; lane = 0; placedAndWalking = false;
                 ui.post(() -> { setup.setVisibility(View.VISIBLE); bPlace.setVisibility(View.VISIBLE); }); msg = "Yere bakın, halka çıkınca IZGARAYI KOY'a basın"; }
-            if (cam.getTrackingState() != TrackingState.TRACKING) { if (anchor == null) msg = "Takip yok: telefonu yavaşça gezdirin"; return; }
+            if (cam.getTrackingState() != TrackingState.TRACKING) { if (anchor == null) msg = "Takip yok: telefonu yavaşça gezdirin"; if (placeReq) { placeReq = false; ui.post(() -> toast("Takip yok, telefonu gezdirin")); } return; }
             cam.getViewMatrix(view, 0); cam.getProjectionMatrix(proj, 0, 0.05f, 60f); android.opengl.Matrix.multiplyMM(vp, 0, proj, 0, view, 0);
 
             bn = 0;
             if (anchor == null) {
                 // zemin ara: ekranın ortası
-                lastHit = null;
+                lastHit = null; boolean exact = false;
                 for (HitResult h : f.hitTest(vw / 2f, vh * 0.55f)) {
                     Trackable t = h.getTrackable();
-                    if (t instanceof Plane && ((Plane) t).isPoseInPolygon(h.getHitPose()) && ((Plane) t).getType() == Plane.Type.HORIZONTAL_UPWARD_FACING) { lastHit = h; break; }
+                    if (t instanceof Plane && ((Plane) t).isPoseInPolygon(h.getHitPose()) && ((Plane) t).getType() == Plane.Type.HORIZONTAL_UPWARD_FACING) { lastHit = h; exact = true; break; }
+                }
+                if (lastHit == null) {
+                    try { List<HitResult> ih = f.hitTestInstantPlacement(vw / 2f, vh * 0.55f, 1.2f); if (!ih.isEmpty()) lastHit = ih.get(0); } catch (Exception ignored) {}
                 }
                 if (lastHit == null) msg = "Zemin aranıyor... telefonu yavaşça gezdirin";
                 else {
-                    msg = "Zemin bulundu. Başlangıca getirip IZGARAYI KOY'a basın";
-                    float[] p = lastHit.getHitPose().getTranslation(); ring(p[0], p[1], p[2], 0.06f, 0.09f, 1, 1, 1, 0.9f);
+                    msg = exact ? "Zemin bulundu. Başlangıca getirip IZGARAYI KOY'a basın" : "Zemin tahmini (kesin değil). IZGARAYI KOY'a basabilirsiniz";
+                    float[] p = lastHit.getHitPose().getTranslation(); ring(p[0], p[1], p[2], 0.06f, 0.09f, exact ? 1 : 1, exact ? 1 : .8f, exact ? 1 : 0, 0.9f);
                 }
                 if (placeReq) {
                     placeReq = false;
                     if (lastHit != null) place(cam, lastHit);
+                    else { msg = "Izgara koyulamadı: zemin bulunamadı. Telefonu 1 metre yüksekte tutup yavaşça gezdirin"; ui.post(() -> toast("Zemin bulunamadı, telefonu gezdirin")); }
                 }
             } else {
                 placeReq = false;
