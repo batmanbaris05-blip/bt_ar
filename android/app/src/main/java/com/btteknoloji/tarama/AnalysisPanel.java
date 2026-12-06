@@ -366,7 +366,7 @@ public class AnalysisPanel extends FrameLayout {
                 float x2 = (xr - xl) / 2, zMin = 1.3f * x2 - hph, zMax = 2.0f * x2 - hph;
                 if (zMax <= 0.05f) main = "Kaynak yüzeye çok yakın (0–10 cm)";
                 else main = f("Tahmini derinlik: %d–%d cm", Math.round(Math.max(0, zMin) * 100), Math.round(zMax * 100));
-                det = f("Yarım genişlik %.0f cm · sensör yüksekliği %.2f m (AR ile ölçüldü)", x2 * 100, hph);
+                det = f("Yarım genişlik %.0f cm · sensör yüksekliği ~%.2f m (varsayılan)", x2 * 100, hph);
             }
             String where = f("Hat %d, %.2f m · %+.1f µT", d.peakLane + 1, r0 * ScanData.BIN, P);
             p.setColor(Ui.GOLD); p.setTextSize(dp(20)); p.setFakeBoldText(true); p.setTextAlign(Paint.Align.CENTER);
