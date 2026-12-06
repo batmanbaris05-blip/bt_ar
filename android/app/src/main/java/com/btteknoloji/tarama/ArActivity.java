@@ -426,7 +426,7 @@ public class ArActivity extends Activity implements SensorEventListener {
                 Config c = new Config(session);
                 c.setPlaneFindingMode(Config.PlaneFindingMode.HORIZONTAL);
                 c.setUpdateMode(Config.UpdateMode.LATEST_CAMERA_IMAGE);
-                c.setFocusMode(Config.FocusMode.AUTO);
+                if (session.isDepthModeSupported(Config.DepthMode.AUTOMATIC)) c.setDepthMode(Config.DepthMode.AUTOMATIC);
                 session.configure(c);
             }
             session.resume();
@@ -553,8 +553,6 @@ public class ArActivity extends Activity implements SensorEventListener {
                 trackSince = 0;
                 String why = reason(cam.getTrackingFailureReason());
                 status = (phase == SCAN ? "Takip kayboldu (kayıt durdu): " : phase >= PLACED ? "Takip zayıf: " : "AR başlıyor: ") + why;
-                // kısa kayıplarda hatlar ekranda kalsın (yanıp sönmesin)
-                if (phase >= PLACED && phase != RESULT) { bn = 0; drawLanes(L, data); flush(); }
                 return;
             }
             cam.getViewMatrix(view, 0); cam.getProjectionMatrix(proj, 0, 0.05f, 80f);
@@ -569,14 +567,14 @@ public class ArActivity extends Activity implements SensorEventListener {
 
             long now = SystemClock.elapsedRealtime();
             if (trackSince == 0) trackSince = now;
+            if (phase <= DRAG) drawFeatures(fr);
             if (phase == SEARCH) {
                 float[] p = floorAt(fr, vw / 2f, vh / 2f);
                 float fy = floorHeight();
                 if (p != null) reticle(p);
-                if (p != null && Float.isNaN(fy)) status = "Zemin tahmini: ekrana dokunup oku sürükleyin";
+                if (p != null) status = "Başlangıca dokunun, parmağınızı yukarı sürükleyin";
                 // Otomatik yerleştirme: zemin bulununca alan hemen önünüze konur
-                if (!Float.isNaN(fy)) status = "Başlangıca dokunun, parmağınızı yukarı sürükleyin";
-                else if (p == null) status = "Zemin aranıyor… telefonu yere doğru tutup yavaşça gezdirin";
+                if (p == null) status = "Zemin aranıyor: telefonu bel hizasında tutun, yere doğru yavaşça gezdirin (sarı noktalar çoğalmalı)";
             } else if (phase == DRAG) {
                 frameFromPoints(); L = dist2(P0, P1); shownLen = L;
                 status = "Bitiş noktasına sürükleyin, sonra bırakın";
@@ -586,7 +584,7 @@ public class ArActivity extends Activity implements SensorEventListener {
                 if (!aOk) {
                     recordingNow = false;
                     if (phase == SCAN) status = "Alan takibi zayıf: başlangıç bölgesine bakın";
-                    if (anchor != null && phase != RESULT) drawLanes(L, data);   // son bilinen yerde göster
+                    if (phase == PLACED) status = "Alan takibi zayıf: çizdiğiniz yere doğru tutun";
                 } else {
                     if (estimated) {
                         float fy = floorHeight();
@@ -618,8 +616,8 @@ public class ArActivity extends Activity implements SensorEventListener {
         void onTouch(Frame fr, int a, float x, float y) {
             if (a == 1 && phase == SEARCH) {
                 float[] p = floorAt(fr, x, y);
-                if (p == null) { ui.post(() -> toast("Zemin bulunamadı. Telefonu yere doğru tutup gezdirin")); return; }
-                System.arraycopy(p, 0, P0, 0, 3); System.arraycopy(p, 0, P1, 0, 3); floorY = p[1]; startEst = lastEst;
+                if (p == null) { ui.post(() -> toast("Orada zemin henüz tanınmadı. Ortadaki beyaz halka görünen yere dokunun")); return; }
+                System.arraycopy(p, 0, P0, 0, 3); System.arraycopy(p, 0, P1, 0, 3); floorY = p[1]; startEst = false;
                 phase = DRAG;
             } else if (a == 2 && phase == DRAG) {
                 float[] p = rayFloor(x, y, floorY);
@@ -701,9 +699,14 @@ public class ArActivity extends Activity implements SensorEventListener {
                 if (ar > area) { area = ar; best = pl; }
             }
             if (best == null) {
-                // düzlem yoksa: zemin telefonun ~1,2 m altında varsayılır (sonra gerçek zemine düzeltilir)
-                float[] p = rayFloor(x, y, camY - 1.2f);
-                lastEst = p != null; return p;
+                // düzlem yoksa: derinlik sensöründen gerçek yüzey noktası (tahmin yok)
+                for (HitResult h : fr.hitTest(x, y)) {
+                    if (h.getTrackable() instanceof DepthPoint) {
+                        float[] q = h.getHitPose().getTranslation();
+                        if (camY - q[1] > 0.25f && h.getDistance() < 8f) { hitPlane = null; return q; }
+                    }
+                }
+                return null;
             }
             float[] p = rayFloor(x, y, best.getCenterPose().ty());
             if (p != null) hitPlane = best;
@@ -901,6 +904,19 @@ public class ArActivity extends Activity implements SensorEventListener {
                     prev = q; if (first == null) first = q;
                 }
             }
+        }
+        /** ARCore'un yakaladığı noktalar: sarı noktalar çoğaldıkça zemin tanınıyor demektir */
+        void drawFeatures(Frame fr) {
+            try (PointCloud pc = fr.acquirePointCloud()) {
+                FloatBuffer pts = pc.getPoints(); int n = Math.min(400, pts.limit() / 4);
+                for (int i = 0; i < n; i++) {
+                    float x = pts.get(i * 4), y = pts.get(i * 4 + 1), z = pts.get(i * 4 + 2), c = pts.get(i * 4 + 3);
+                    if (c < 0.3f) continue; float r = 0.008f;
+                    float[] a = {x - r, y, z - r}, b = {x + r, y, z - r}, d = {x + r, y, z + r}, e = {x - r, y, z + r};
+                    raw(a, 1, .85f, .2f, .9f); raw(b, 1, .85f, .2f, .9f); raw(d, 1, .85f, .2f, .9f);
+                    raw(a, 1, .85f, .2f, .9f); raw(d, 1, .85f, .2f, .9f); raw(e, 1, .85f, .2f, .9f);
+                }
+            } catch (Exception ignored) {}
         }
         void raw(float[] p, float r, float g, float b, float a) {
             if (bn + 7 > batch.length) return;
