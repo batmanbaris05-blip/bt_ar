@@ -576,7 +576,7 @@ public class ArActivity extends Activity implements SensorEventListener {
                 session = new Session(this);
                 Config c = new Config(session);
                 c.setPlaneFindingMode(Config.PlaneFindingMode.HORIZONTAL);
-                c.setUpdateMode(Config.UpdateMode.LATEST_CAMERA_IMAGE);
+                c.setUpdateMode(Config.UpdateMode.BLOCKING);
                 c.setFocusMode(Config.FocusMode.FIXED);
                 c.setLightEstimationMode(Config.LightEstimationMode.DISABLED);
                 session.configure(c);
@@ -634,7 +634,7 @@ public class ArActivity extends Activity implements SensorEventListener {
         float[] view = new float[16], proj = new float[16], vp = new float[16], inv = new float[16];
         final float[] batch = new float[7 * 6 * 14000]; int bn;
         final float[] COS = new float[29], SIN = new float[29];
-        float[] P0 = new float[3], P1 = new float[3]; boolean dragOK; float camY; volatile float lookDown; long fpsT0, lastOk; int frames, fps, okFrames, trackPct; String lastReason = "";
+        float[] P0 = new float[3], P1 = new float[3]; boolean dragOK; float camY; volatile float lookDown; long fpsT0, lastOk, lastTs; boolean lastTr; int frames, fps, okFrames, trackPct; String lastReason = "";
 
         @Override public void onSurfaceCreated(GL10 g, EGLConfig c) {
             for (int i = 0; i <= 28; i++) { COS[i] = (float) Math.cos(i * Math.PI * 2 / 28); SIN[i] = (float) Math.sin(i * Math.PI * 2 / 28); }
@@ -667,12 +667,15 @@ public class ArActivity extends Activity implements SensorEventListener {
             Frame fr = s.update();
             if (fr.hasDisplayGeometryChanged()) { ndc.position(0); tex.position(0); fr.transformCoordinates2d(Coordinates2d.OPENGL_NORMALIZED_DEVICE_COORDINATES, ndc, Coordinates2d.TEXTURE_NORMALIZED, tex); }
             if (fr.getTimestamp() == 0) return;
+            // aynı kamera karesi tekrar geldiyse takip durumu yeniden sayılmaz (yanıp sönmeyi önler)
+            boolean sameFrame = fr.getTimestamp() == lastTs; lastTs = fr.getTimestamp();
             drawBackground();
             long now = SystemClock.elapsedRealtime();
             frames++; if (now - fpsT0 >= 1000) { fps = frames; trackPct = frames > 0 ? okFrames * 100 / frames : 0; frames = 0; okFrames = 0; fpsT0 = now; }
 
             com.google.ar.core.Camera cam = fr.getCamera();
             boolean tr = cam.getTrackingState() == TrackingState.TRACKING;
+            if (sameFrame) tr = lastTr; lastTr = tr;
             if (tr) { lastOk = now; okFrames++; } else lastReason = cam.getTrackingFailureReason().name();
             // anlık kopmalar yok sayılır: son 0,8 sn içinde takip olduysa "var" kabul
             camTrack = now - lastOk < 800;
