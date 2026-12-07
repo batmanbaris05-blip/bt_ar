@@ -425,7 +425,7 @@ public class ArActivity extends Activity implements SensorEventListener {
                 else if (a == MotionEvent.ACTION_MOVE) {
                     float dx = x - lastTx, dy = y - lastTy; lastTx = x; lastTy = y;
                     if (Math.abs(x - tx0) > Math.abs(y - ty0)) spacing = Math.max(0.15f, Math.min(1.5f, spacing + dx / v.getWidth() * 0.8f * side));
-                    else laneLen = Math.max(1f, Math.min(30f, laneLen - dy / v.getHeight() * 8f));
+                    else laneLen = Math.max(1f, Math.min(15f, laneLen - dy / v.getHeight() * 3f));
                 }
                 return true;
             }
@@ -576,9 +576,9 @@ public class ArActivity extends Activity implements SensorEventListener {
                 session = new Session(this);
                 Config c = new Config(session);
                 c.setPlaneFindingMode(Config.PlaneFindingMode.HORIZONTAL);
-                if (session.isDepthModeSupported(Config.DepthMode.AUTOMATIC)) c.setDepthMode(Config.DepthMode.AUTOMATIC);
                 c.setUpdateMode(Config.UpdateMode.LATEST_CAMERA_IMAGE);
-                c.setFocusMode(Config.FocusMode.AUTO);
+                c.setFocusMode(Config.FocusMode.FIXED);
+                c.setLightEstimationMode(Config.LightEstimationMode.DISABLED);
                 session.configure(c);
             }
             session.resume(); gl.onResume();
