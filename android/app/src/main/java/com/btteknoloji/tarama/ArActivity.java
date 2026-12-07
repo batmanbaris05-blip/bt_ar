@@ -114,7 +114,9 @@ public class ArActivity extends Activity implements SensorEventListener {
         seg.addView(segL); seg.addView(segR);
         LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(-2, -2); slp.gravity = Gravity.CENTER_HORIZONTAL; slp.topMargin = dp(12);
         top.addView(seg, slp);
-        dbgTxt = Ui.text(this, "", 11, 0xCCFFFFFF, false); dbgTxt.setShadowLayer(3, 0, 0, Color.BLACK); dbgTxt.setGravity(Gravity.CENTER);
+        dbgTxt = Ui.text(this, "", 12, 0xFFFFFFFF, true); dbgTxt.setShadowLayer(4, 0, 0, Color.BLACK); dbgTxt.setGravity(Gravity.CENTER);
+        dbgTxt.setBackground(Ui.pill(this, 0x99000000, 0)); dbgTxt.setPadding(dp(12), dp(6), dp(12), dp(6));
+        dbgTxt.setOnClickListener(v -> nextCamConfig());
         LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(-2, -2); dlp.gravity = Gravity.CENTER_HORIZONTAL; dlp.topMargin = dp(6);
         top.addView(dbgTxt, dlp);
         heardTxt = Ui.pillText(this, "", 0xCC201813, Ui.GOLD, 0); heardTxt.setTextSize(14); heardTxt.setVisibility(View.GONE);
@@ -207,6 +209,41 @@ public class ArActivity extends Activity implements SensorEventListener {
     }
     void retake() { if (phase >= SCAN) return; phase = CAMERA; }
     void newScan() { data = null; bSum = null; bCnt = null; lane = 0; laneState = WAIT_CAL; paused = false; phase = CAMERA; }
+
+    // =================================================================== kamera ayarı denemesi
+    final java.util.ArrayList<CameraConfig> camCfgs = new java.util.ArrayList<>(); int camIdx = -1;
+    void loadCamConfigs() {
+        camCfgs.clear();
+        try {
+            CameraConfigFilter f = new CameraConfigFilter(session);
+            f.setTargetFps(java.util.EnumSet.allOf(CameraConfig.TargetFps.class));
+            f.setDepthSensorUsage(java.util.EnumSet.allOf(CameraConfig.DepthSensorUsage.class));
+            camCfgs.addAll(session.getSupportedCameraConfigs(f));
+        } catch (Exception ignored) {}
+    }
+    void updateCamInfo() {
+        try {
+            CameraConfig cc = session.getCameraConfig();
+            camInfo = "Kamera ayarı " + (camIdx < 0 ? "varsayılan" : (camIdx + 1) + "/" + camCfgs.size()) + ": "
+                    + cc.getImageSize().getWidth() + "x" + cc.getImageSize().getHeight() + " · " + cc.getFpsRange().getUpper() + "fps · "
+                    + (cc.getDepthSensorUsage() == CameraConfig.DepthSensorUsage.REQUIRE_AND_USE ? "derinlik sensörü" : "sensörsüz")
+                    + "\n(değiştirmek için bu kutuya dokun)";
+        } catch (Exception e) { camInfo = "Kamera ayarı okunamadı"; }
+    }
+    /** Kutuya her dokunuşta sıradaki kamera ayarını dene; en iyisi kaydedilir */
+    void nextCamConfig() {
+        if (session == null || camCfgs.isEmpty() || phase >= SCAN) return;
+        camIdx = (camIdx + 1) % camCfgs.size();
+        try {
+            session.pause();
+            session.setCameraConfig(camCfgs.get(camIdx));
+            session.resume();
+            getPreferences(MODE_PRIVATE).edit().putInt("camcfg", camIdx).apply();
+            phase = CAMERA;
+        } catch (Exception e) { toast("Bu ayar açılamadı: " + e.getClass().getSimpleName()); }
+        updateCamInfo();
+        toast("Kamera ayarı " + (camIdx + 1) + "/" + camCfgs.size() + " — 5 sn bekleyip yüzdeye bakın");
+    }
 
     // =================================================================== tarama
     void onStartBtn() {
@@ -581,7 +618,10 @@ public class ArActivity extends Activity implements SensorEventListener {
                 if (session.isDepthModeSupported(Config.DepthMode.AUTOMATIC)) c.setDepthMode(Config.DepthMode.AUTOMATIC);
                 c.setLightEstimationMode(Config.LightEstimationMode.DISABLED);
                 session.configure(c);
-                try { CameraConfig cc = session.getCameraConfig(); camInfo = cc.getImageSize().getWidth() + "x" + cc.getImageSize().getHeight() + " · " + cc.getFpsRange().getUpper() + "fps · derinlik " + cc.getDepthSensorUsage().name() + " · " + Build.MODEL; } catch (Exception ignored) {}
+                loadCamConfigs();
+                int saved = getPreferences(MODE_PRIVATE).getInt("camcfg", -1);
+                if (saved >= 0 && saved < camCfgs.size()) { camIdx = saved; session.setCameraConfig(camCfgs.get(saved)); }
+                updateCamInfo();
             }
             session.resume(); gl.onResume();
         } catch (Exception e) { toast("Kamera açılamadı: " + e.getClass().getSimpleName()); }
@@ -659,7 +699,7 @@ public class ArActivity extends Activity implements SensorEventListener {
         @Override public void onSurfaceChanged(GL10 g, int w, int h) { vw = w; vh = h; GLES20.glViewport(0, 0, w, h); vpChanged = true; }
 
         @Override public void onDrawFrame(GL10 g) {
-            try { frame(); } catch (Throwable t) { CrashLog.save(ArActivity.this, t); }
+            try { frame(); } catch (com.google.ar.core.exceptions.SessionPausedException ignored) { } catch (Throwable t) { CrashLog.save(ArActivity.this, t); }
         }
         void frame() throws Exception {
             GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT);
