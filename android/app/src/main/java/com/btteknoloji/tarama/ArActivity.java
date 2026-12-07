@@ -578,6 +578,7 @@ public class ArActivity extends Activity implements SensorEventListener {
                 c.setPlaneFindingMode(Config.PlaneFindingMode.HORIZONTAL);
                 c.setUpdateMode(Config.UpdateMode.BLOCKING);
                 c.setFocusMode(Config.FocusMode.FIXED);
+                if (session.isDepthModeSupported(Config.DepthMode.AUTOMATIC)) c.setDepthMode(Config.DepthMode.AUTOMATIC);
                 c.setLightEstimationMode(Config.LightEstimationMode.DISABLED);
                 session.configure(c);
             }
@@ -699,7 +700,7 @@ public class ArActivity extends Activity implements SensorEventListener {
             bn = 0;
             int ph = phase;
             // tahmini zemin kullanıldıysa gerçek zemin bulununca yükseklik bir kez düzeltilir
-            if (estimated && ph >= DRAG) { float py = planeY(); if (!Float.isNaN(py)) { O[1] = py; P0[1] = py; P1[1] = py; estimated = false; } }
+            if (ph >= DRAWN) followAnchor();
             if (ph == DRAG) {
                 setFrame(P0, P1);
                 drawFirst((float) Math.hypot(P1[0] - P0[0], P1[2] - P0[2]));
@@ -710,17 +711,19 @@ public class ArActivity extends Activity implements SensorEventListener {
             if (snapReq) { snapReq = false; grab(); }
         }
 
+        Anchor anchor; Pose anchor0; final float[] Dl = new float[3];
         void onTouch(Frame fr, int a, float x, float y) {
             if (a == 1 && phase == CAMERA) {
                 if (lookDown > -0.35f) { ui.post(() -> toast("Telefonu yere doğru eğin (ekranda zemin görünsün), sonra basın")); return; }
-                float[] p = floorAt(fr, x, y);
-                if (p == null || Math.hypot(p[0] - camP[0], p[2] - camP[2]) > 5f) { ui.post(() -> toast("Yakındaki zemine basın")); return; }
-                // nokta tam bastığınız yerde sabit kalır
+                HitResult h = floorHit(fr, x, y);
+                if (h == null) { ui.post(() -> toast("Zemin henüz tanınmadı: telefonu yere tutup 2-3 saniye yavaşça gezdirin, sonra basın")); return; }
+                // nokta, ölçüm uygulamalarındaki gibi gerçek zemine çapa ile sabitlenir
+                if (anchor != null) anchor.detach();
+                anchor = h.createAnchor(); anchor0 = anchor.getPose();
+                float[] p = anchor0.getTranslation();
                 System.arraycopy(p, 0, P0, 0, 3); System.arraycopy(p, 0, P1, 0, 3);
-                estimated = lastEst;
                 phase = DRAG;
             } else if (a == 2 && phase == DRAG) {
-                // çizgi parmağınızın olduğu yere kadar uzanır
                 float[] p = rayFloor(x, y, P0[1]);
                 if (p != null && Math.hypot(p[0] - P0[0], p[2] - P0[2]) < 20) System.arraycopy(p, 0, P1, 0, 3);
             } else if (a == 3 && phase == DRAG) {
@@ -728,9 +731,34 @@ public class ArActivity extends Activity implements SensorEventListener {
                 if (len < 0.5f) { phase = CAMERA; ui.post(() -> toast("Noktadan basılı tutup parmağınızı ileri doğru çekin")); return; }
                 laneLen = Math.round(len * 10) / 10f;
                 setFrame(P0, P1);
-                phase = DRAWN;          // diğer hatlar şimdi çıkar
+                float[] dl = anchor0.inverse().rotateVector(new float[]{D[0], 0, D[2]});
+                System.arraycopy(dl, 0, Dl, 0, 3);
+                phase = DRAWN;
                 ui.post(() -> Beeper.tone(1000, 70));
             }
+        }
+        /** Çapa nereye düzeltildiyse hatlar da oraya: O ve D her karede çapadan */
+        void followAnchor() {
+            if (anchor == null || anchor.getTrackingState() != TrackingState.TRACKING) return;   // takip yoksa son yerinde kalır
+            Pose ap = anchor.getPose();
+            float[] o = ap.getTranslation(), d = ap.rotateVector(Dl);
+            float l = (float) Math.hypot(d[0], d[2]); if (l < 1e-4f) return;
+            System.arraycopy(o, 0, O, 0, 3);
+            D[0] = d[0] / l; D[1] = 0; D[2] = d[2] / l; Rv[0] = -D[2]; Rv[1] = 0; Rv[2] = D[0];
+        }
+        /** Gerçek zemin noktası: düzlem > derinlik ölçümü (tahmin yok) */
+        HitResult floorHit(Frame fr, float x, float y) {
+            HitResult depth = null;
+            for (HitResult h : fr.hitTest(x, y)) {
+                Trackable t = h.getTrackable();
+                if (t instanceof Plane) {
+                    Plane pl = (Plane) t;
+                    if (pl.getType() == Plane.Type.HORIZONTAL_UPWARD_FACING && pl.isPoseInPolygon(h.getHitPose())) return h;
+                } else if (t instanceof DepthPoint && depth == null) {
+                    if (camY - h.getHitPose().ty() > 0.2f && h.getDistance() < 6f) depth = h;
+                }
+            }
+            return depth;
         }
         boolean estimated, lastEst;
         /** Hat çerçevesini sabitle: O = 1. hattın başı, D = ileri, Rv = sağ */
