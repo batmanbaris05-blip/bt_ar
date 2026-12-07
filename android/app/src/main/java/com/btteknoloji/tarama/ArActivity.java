@@ -698,9 +698,11 @@ public class ArActivity extends Activity implements SensorEventListener {
 
             bn = 0;
             int ph = phase;
+            // tahmini zemin kullanıldıysa gerçek zemin bulununca yükseklik bir kez düzeltilir
+            if (estimated && ph >= DRAG) { float py = planeY(); if (!Float.isNaN(py)) { O[1] = py; P0[1] = py; P1[1] = py; estimated = false; } }
             if (ph == DRAG) {
                 setFrame(P0, P1);
-                drawLanes(laneLen);
+                drawFirst((float) Math.hypot(P1[0] - P0[0], P1[2] - P0[2]));
             } else if (ph >= DRAWN) {
                 if (ph == RESULT) drawHeat(); else drawLanes(laneLen);
             }
@@ -712,26 +714,25 @@ public class ArActivity extends Activity implements SensorEventListener {
             if (a == 1 && phase == CAMERA) {
                 if (lookDown > -0.35f) { ui.post(() -> toast("Telefonu yere doğru eğin (ekranda zemin görünsün), sonra basın")); return; }
                 float[] p = floorAt(fr, x, y);
-                if (p == null || Math.hypot(p[0] - camP[0], p[2] - camP[2]) > 4f) { ui.post(() -> toast("Yakındaki zemine basın (en fazla 4 m)")); return; }
-                System.arraycopy(p, 0, P0, 0, 3);
-                // basar basmaz hatlar telefonun baktığı yöne doğru çıksın
-                P1[0] = P0[0] + camF[0] * laneLen; P1[1] = P0[1]; P1[2] = P0[2] + camF[2] * laneLen;
-                setFrame(P0, P1); dragOK = false;
+                if (p == null || Math.hypot(p[0] - camP[0], p[2] - camP[2]) > 5f) { ui.post(() -> toast("Yakındaki zemine basın")); return; }
+                // nokta tam bastığınız yerde sabit kalır
+                System.arraycopy(p, 0, P0, 0, 3); System.arraycopy(p, 0, P1, 0, 3);
+                estimated = lastEst;
                 phase = DRAG;
             } else if (a == 2 && phase == DRAG) {
+                // çizgi parmağınızın olduğu yere kadar uzanır
                 float[] p = rayFloor(x, y, P0[1]);
-                // parmak en az 30 cm ilerleyince yön parmağa göre döner
-                if (p != null && Math.hypot(p[0] - P0[0], p[2] - P0[2]) > 0.3f && Math.hypot(p[0] - P0[0], p[2] - P0[2]) < 30) { System.arraycopy(p, 0, P1, 0, 3); dragOK = true; }
+                if (p != null && Math.hypot(p[0] - P0[0], p[2] - P0[2]) < 20) System.arraycopy(p, 0, P1, 0, 3);
             } else if (a == 3 && phase == DRAG) {
-                float len = dragOK ? (float) Math.hypot(P1[0] - P0[0], P1[2] - P0[2]) : 0;
-                // sürükleme sadece yönü verir; uzunluk ayardaki değer (yukarı-aşağı sürükleyerek değişir)
-                float ddx = len < 0.3f ? camF[0] : P1[0] - P0[0], ddz = len < 0.3f ? camF[2] : P1[2] - P0[2], l = (float) Math.hypot(ddx, ddz);
-                P1[0] = P0[0] + ddx / l * laneLen; P1[2] = P0[2] + ddz / l * laneLen;
+                float len = (float) Math.hypot(P1[0] - P0[0], P1[2] - P0[2]);
+                if (len < 0.5f) { phase = CAMERA; ui.post(() -> toast("Noktadan basılı tutup parmağınızı ileri doğru çekin")); return; }
+                laneLen = Math.round(len * 10) / 10f;
                 setFrame(P0, P1);
-                phase = DRAWN;
+                phase = DRAWN;          // diğer hatlar şimdi çıkar
                 ui.post(() -> Beeper.tone(1000, 70));
             }
         }
+        boolean estimated, lastEst;
         /** Hat çerçevesini sabitle: O = 1. hattın başı, D = ileri, Rv = sağ */
         void setFrame(float[] a, float[] b) {
             float dx = b[0] - a[0], dz = b[2] - a[2], l = (float) Math.hypot(dx, dz);
@@ -743,7 +744,7 @@ public class ArActivity extends Activity implements SensorEventListener {
         float[] floorAt(Frame fr, float x, float y) {
             for (HitResult h : fr.hitTest(x, y)) {
                 Trackable t = h.getTrackable();
-                if (t instanceof Plane && ((Plane) t).getType() == Plane.Type.HORIZONTAL_UPWARD_FACING) return h.getHitPose().getTranslation();
+                if (t instanceof Plane && ((Plane) t).getType() == Plane.Type.HORIZONTAL_UPWARD_FACING) { lastEst = false; return h.getHitPose().getTranslation(); }
             }
             for (HitResult h : fr.hitTest(x, y)) {
                 if (h.getTrackable() instanceof DepthPoint) {
@@ -751,7 +752,19 @@ public class ArActivity extends Activity implements SensorEventListener {
                     if (camY - q[1] > 0.3f && h.getDistance() < 10f) return q;
                 }
             }
-            return rayFloor(x, y, camY - 1.0f);
+            float py = planeY();
+            if (!Float.isNaN(py)) { lastEst = false; return rayFloor(x, y, py); }
+            lastEst = true;
+            return rayFloor(x, y, camY - 1.1f);
+        }
+        /** Bulunan en büyük yatay zeminin yüksekliği (yoksa NaN) */
+        float planeY() {
+            Plane best = null; float area = 0;
+            for (Plane pl : session.getAllTrackables(Plane.class)) {
+                if (pl.getType() != Plane.Type.HORIZONTAL_UPWARD_FACING || pl.getTrackingState() != TrackingState.TRACKING || pl.getSubsumedBy() != null) continue;
+                float ar = pl.getExtentX() * pl.getExtentZ(); if (ar > area) { area = ar; best = pl; }
+            }
+            return best == null ? Float.NaN : best.getCenterPose().ty();
         }
         float[] rayFloor(float x, float y, float fy) {
             float nx = 2 * x / vw - 1, ny = 1 - 2 * y / vh;
@@ -764,6 +777,15 @@ public class ArActivity extends Activity implements SensorEventListener {
             return new float[]{A[0] + t * (B[0] - A[0]), fy, A[2] + t * (B[2] - A[2])};
         }
 
+        /** Çizerken: sadece 1. hat, bastığınız noktadan parmağınıza kadar */
+        void drawFirst(float len) {
+            if (len > 0.05f) {
+                quadUV(-.074f, 0, .074f, len, .002f, .08f, .08f, .08f, .75f);
+                quadUV(-.06f, 0, .06f, len, .003f, 1, 1, 1, .9f);
+                arrow(0, len, .004f, 1, 1, 1, .95f);
+            }
+            ring(0, 0, .14f, .19f, .006f, .95f, .76f, .3f, 1f);
+        }
         void drawLanes(float len) {
             int n = nLanes; float hw = 0.06f;
             float[][] bs = bSum; int[][] bc = bCnt; ScanData d = data;
