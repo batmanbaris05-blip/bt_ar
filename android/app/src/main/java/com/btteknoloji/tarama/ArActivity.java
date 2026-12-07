@@ -62,7 +62,7 @@ public class ArActivity extends Activity implements SensorEventListener {
     VoiceCommands voice; boolean voiceWanted = true;
     // ---- durum
     volatile int phase = CAMERA; volatile int lane = 0, laneState = WAIT_CAL; volatile boolean paused; boolean calibrated;
-    volatile boolean camTrack; volatile String dbg = "";
+    volatile boolean camTrack; volatile String dbg = "", camInfo = "";
     final float[] camP = new float[3], camF = {0, 0, -1};
     // hat geometrisi (dünya koordinatı): O = 1. hattın başı (zeminde), D = ileri, Rv = sağ
     final float[] O = new float[3], D = {0, 0, -1}, Rv = {1, 0, 0};
@@ -114,7 +114,7 @@ public class ArActivity extends Activity implements SensorEventListener {
         seg.addView(segL); seg.addView(segR);
         LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(-2, -2); slp.gravity = Gravity.CENTER_HORIZONTAL; slp.topMargin = dp(12);
         top.addView(seg, slp);
-        dbgTxt = Ui.text(this, "", 11, 0xCCFFFFFF, false); dbgTxt.setShadowLayer(3, 0, 0, Color.BLACK);
+        dbgTxt = Ui.text(this, "", 11, 0xCCFFFFFF, false); dbgTxt.setShadowLayer(3, 0, 0, Color.BLACK); dbgTxt.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(-2, -2); dlp.gravity = Gravity.CENTER_HORIZONTAL; dlp.topMargin = dp(6);
         top.addView(dbgTxt, dlp);
         heardTxt = Ui.pillText(this, "", 0xCC201813, Ui.GOLD, 0); heardTxt.setTextSize(14); heardTxt.setVisibility(View.GONE);
@@ -581,6 +581,7 @@ public class ArActivity extends Activity implements SensorEventListener {
                 if (session.isDepthModeSupported(Config.DepthMode.AUTOMATIC)) c.setDepthMode(Config.DepthMode.AUTOMATIC);
                 c.setLightEstimationMode(Config.LightEstimationMode.DISABLED);
                 session.configure(c);
+                try { CameraConfig cc = session.getCameraConfig(); camInfo = cc.getImageSize().getWidth() + "x" + cc.getImageSize().getHeight() + " · " + cc.getFpsRange().getUpper() + "fps · derinlik " + cc.getDepthSensorUsage().name() + " · " + Build.MODEL; } catch (Exception ignored) {}
             }
             session.resume(); gl.onResume();
         } catch (Exception e) { toast("Kamera açılamadı: " + e.getClass().getSimpleName()); }
@@ -635,7 +636,7 @@ public class ArActivity extends Activity implements SensorEventListener {
         float[] view = new float[16], proj = new float[16], vp = new float[16], inv = new float[16];
         final float[] batch = new float[7 * 6 * 14000]; int bn;
         final float[] COS = new float[29], SIN = new float[29];
-        float[] P0 = new float[3], P1 = new float[3]; boolean dragOK; float camY; volatile float lookDown; long fpsT0, lastOk, lastTs; boolean lastTr; int frames, fps, okFrames, trackPct; String lastReason = "";
+        float[] P0 = new float[3], P1 = new float[3]; boolean dragOK; float camY; volatile float lookDown; long fpsT0, lastOk, lastTs; boolean lastTr; int frames, fps, okFrames, trackPct; String lastReason = "", topReason = "-"; final java.util.HashMap<String, Integer> reasons = new java.util.HashMap<>();
 
         @Override public void onSurfaceCreated(GL10 g, EGLConfig c) {
             for (int i = 0; i <= 28; i++) { COS[i] = (float) Math.cos(i * Math.PI * 2 / 28); SIN[i] = (float) Math.sin(i * Math.PI * 2 / 28); }
@@ -672,15 +673,24 @@ public class ArActivity extends Activity implements SensorEventListener {
             boolean sameFrame = fr.getTimestamp() == lastTs; lastTs = fr.getTimestamp();
             drawBackground();
             long now = SystemClock.elapsedRealtime();
-            frames++; if (now - fpsT0 >= 1000) { fps = frames; trackPct = frames > 0 ? okFrames * 100 / frames : 0; frames = 0; okFrames = 0; fpsT0 = now; }
+            frames++; if (now - fpsT0 >= 1000) {
+                fps = frames; trackPct = frames > 0 ? okFrames * 100 / frames : 0; frames = 0; okFrames = 0; fpsT0 = now;
+                String top = ""; int best = 0;
+                for (java.util.Map.Entry<String, Integer> en : reasons.entrySet()) if (en.getValue() > best) { best = en.getValue(); top = en.getKey(); }
+                topReason = best > 0 ? top + " ×" + best : "-"; reasons.clear();
+            }
 
             com.google.ar.core.Camera cam = fr.getCamera();
             boolean tr = cam.getTrackingState() == TrackingState.TRACKING;
             if (sameFrame) tr = lastTr; lastTr = tr;
-            if (tr) { lastOk = now; okFrames++; } else lastReason = cam.getTrackingFailureReason().name();
+            if (tr) { lastOk = now; okFrames++; }
+            else {
+                lastReason = cam.getTrackingState().name() + "/" + cam.getTrackingFailureReason().name();
+                Integer c0 = reasons.get(lastReason); reasons.put(lastReason, c0 == null ? 1 : c0 + 1);
+            }
             // anlık kopmalar yok sayılır: son 0,8 sn içinde takip olduysa "var" kabul
             camTrack = now - lastOk < 800;
-            dbg = "Kamera takibi " + (camTrack ? "VAR" : "YOK (" + lastReason + ")") + " · %" + trackPct + " · " + fps + " fps";
+            dbg = "Takip %" + trackPct + " · " + fps + " fps · kopma: " + topReason + "\n" + camInfo;
             if (!tr) {
                 if (camTrack && phase >= DRAG && phase != RESULT) { bn = 0; drawLanes(phase == DRAG ? laneLen : laneLen); flush(); }
                 if (!camTrack) touches.clear();
