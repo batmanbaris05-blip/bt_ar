@@ -57,7 +57,7 @@ public class ArActivity extends Activity implements SensorEventListener {
     SensorManager sm; Sensor mag;
     volatile float smooth, base = Float.NaN, noise = 0; volatile boolean has; volatile long lastRead;
     boolean refCollecting; final ArrayList<Float> refList = new ArrayList<>(); long refT0, refShowUntil;
-    long lastTick, lastSample;
+    long lastTick, lastSample; final MagFilter filt = new MagFilter(15, 0.12f);
     TextToSpeech tts; boolean ttsOk;
     VoiceCommands voice; boolean voiceWanted = true;
     // ---- durum
@@ -397,8 +397,8 @@ public class ArActivity extends Activity implements SensorEventListener {
         float t = (float) Math.sqrt(e.values[0] * e.values[0] + e.values[1] * e.values[1] + e.values[2] * e.values[2]);
         long now = SystemClock.elapsedRealtime();
         lastRead = now;
-        smooth = !has ? t : smooth * 0.7f + t * 0.3f; has = true;
-        if (refCollecting) synchronized (refList) { refList.add(t); }
+        smooth = filt.add(t); has = true;
+        if (refCollecting) synchronized (refList) { refList.add(smooth); }
         if (phase == SCAN && laneState == WALK && !paused && camTrack && !Float.isNaN(base) && now - lastSample >= 40) {
             lastSample = now;
             float d = smooth - base;

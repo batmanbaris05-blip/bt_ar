@@ -16,6 +16,8 @@ public class PointerActivity extends Activity implements SensorEventListener {
     static final float RANGE = 20f;
     SensorManager sm; Sensor mag;
     volatile float smooth, base = Float.NaN, noise = 0; volatile boolean has; volatile long lastRead;
+    final MagFilter filt = new MagFilter(15, 0.12f);
+    Sensor acc; final float[] grav = new float[3], gRef = new float[3]; boolean gOk; long calmSince;
     float shown = 0, peak = 0;
     boolean sound = true, collecting; long refT0, lastBeep;
     final java.util.ArrayList<Float> ref = new java.util.ArrayList<>();
@@ -108,22 +110,35 @@ public class PointerActivity extends Activity implements SensorEventListener {
         if (collecting && now - refT0 >= 3000) {
             collecting = false; float s = 0, s2 = 0; int n;
             synchronized (ref) { n = ref.size(); for (float v : ref) { s += v; s2 += v * v; } }
-            if (n >= 10) { base = s / n; noise = (float) Math.sqrt(Math.max(0, s2 / n - base * base)); shown = 0; peak = 0; Beeper.tone(1200, 120); }
+            if (n >= 10) {
+                base = s / n; noise = (float) Math.sqrt(Math.max(0, s2 / n - base * base)); shown = 0; peak = 0;
+                System.arraycopy(grav, 0, gRef, 0, 3); Beeper.tone(1200, 120);
+            }
         }
         boolean ok = alive();
         float d = Float.isNaN(base) ? 0 : smooth - base;
-        shown = shown * 0.6f + d * 0.4f;                 // ekranda yumuşak geçiş, titreme yok
+        float thr = Math.max(0.8f, noise * 3);
+        boolean tilted = tilt() > 15;                      // sıfırlandığı açıdan çok farklı tutuluyor
+        if (!tilted && !collecting) {
+            if (Math.abs(d) < thr) {
+                d = 0;                                       // gürültü bandı: sıfır göster
+                if (calmSince == 0) calmSince = now;
+                if (now - calmSince > 3000 && !Float.isNaN(base)) base += (smooth - base) * 0.002f;   // yavaş kaymayı izle
+            } else calmSince = 0;
+            shown = shown + (d - shown) * 0.25f;
+        }
         if (Math.abs(shown) > Math.abs(peak)) peak = shown;
         gauge.ok = ok; gauge.ready = !Float.isNaN(base); gauge.value = shown; gauge.total = smooth; gauge.peak = peak;
         gauge.progress = collecting ? Math.min(1f, (now - refT0) / 3000f) : -1; gauge.noise = noise;
         gauge.invalidate();
         String t = mag == null ? "Bu telefonda manyetik sensör yok" : !ok ? "Sensör verisi gelmiyor"
                 : collecting ? "Zemin ölçülüyor… telefonu sabit tutun"
-                : Float.isNaN(base) ? "Temiz bir yerde Zemin ref. düğmesine basın" : "Telefonu yere paralel, aynı açıda gezdirin";
+                : Float.isNaN(base) ? "Temiz bir yerde Zemin ref. düğmesine basın"
+                : tilted ? "Telefonu sıfırladığınız açıda tutun (değer donduruldu)" : "Telefonu aynı açıda, yere paralel gezdirin";
         if (!t.contentEquals(hint.getText())) hint.setText(t);
         bRef.setFilled(collecting);
         // ses: sapma büyüdükçe hızlanan ve incelen bip
-        float a = Math.abs(shown), thr = Math.max(1.5f, noise * 3);
+        float a = Math.abs(shown);
         if (sound && gauge.ready && !collecting && a > thr && now - lastBeep > Math.max(80, 650 - a * 30)) {
             lastBeep = now; Beeper.tone(500 + Math.min(a, RANGE) * 60, 45);
         }
@@ -131,14 +146,26 @@ public class PointerActivity extends Activity implements SensorEventListener {
     }};
 
     @Override public void onSensorChanged(SensorEvent e) {
+        if (e.sensor.getType() == Sensor.TYPE_ACCELEROMETER) {
+            for (int k = 0; k < 3; k++) grav[k] = grav[k] * 0.9f + e.values[k] * 0.1f; gOk = true; return;
+        }
         float t = (float) Math.sqrt(e.values[0] * e.values[0] + e.values[1] * e.values[1] + e.values[2] * e.values[2]);
         lastRead = SystemClock.elapsedRealtime();
-        smooth = !has ? t : smooth * 0.7f + t * 0.3f; has = true;
-        if (collecting) synchronized (ref) { ref.add(t); }
+        smooth = filt.add(t); has = true;
+        if (collecting) synchronized (ref) { ref.add(smooth); }
+    }
+    /** Sıfırlama anındaki duruşa göre eğim farkı (derece) */
+    float tilt() {
+        if (!gOk || Float.isNaN(base)) return 0;
+        float a = (float) Math.sqrt(grav[0] * grav[0] + grav[1] * grav[1] + grav[2] * grav[2]), b = (float) Math.sqrt(gRef[0] * gRef[0] + gRef[1] * gRef[1] + gRef[2] * gRef[2]);
+        if (a < 1 || b < 1) return 0;
+        float c = (grav[0] * gRef[0] + grav[1] * gRef[1] + grav[2] * gRef[2]) / (a * b);
+        return (float) Math.toDegrees(Math.acos(Math.max(-1, Math.min(1, c))));
     }
     @Override public void onAccuracyChanged(Sensor s, int a) {}
     @Override protected void onResume() {
         super.onResume(); if (mag != null) sm.registerListener(this, mag, SensorManager.SENSOR_DELAY_GAME);
+        acc = sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER); if (acc != null) sm.registerListener(this, acc, SensorManager.SENSOR_DELAY_GAME);
         if (voiceWanted && checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED) startVoice();
         else bMic.setOff(true);
     }
