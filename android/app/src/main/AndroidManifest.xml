@@ -22,5 +22,8 @@
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity>
+        <activity android:name="com.google.ar.core.examples.java.helloar.HelloArActivity" android:exported="false"
+                  android:screenOrientation="locked" android:configChanges="orientation|screenSize"
+                  android:theme="@style/Theme.AppCompat.NoActionBar"/>
     </application>
 </manifest>

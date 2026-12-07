@@ -1,15 +1,18 @@
 plugins { id 'com.android.application' }
 android {
     namespace 'com.btteknoloji.tarama'
-    compileSdk 34
+    compileSdk 35
     defaultConfig {
         applicationId 'com.btteknoloji.tarama'
         minSdk 24
         targetSdk 34
-        versionCode 28
-        versionName '3.0'
+        versionCode 29
+        versionName '3.1'
     }
     compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
 }
 
-dependencies { implementation 'com.google.ar:core:1.44.0' }
+dependencies { implementation 'com.google.ar:core:1.57.0'
+    implementation 'de.javagl:obj:0.4.0'
+    implementation 'androidx.appcompat:appcompat:1.6.1'
+    implementation 'com.google.android.material:material:1.9.0' }
