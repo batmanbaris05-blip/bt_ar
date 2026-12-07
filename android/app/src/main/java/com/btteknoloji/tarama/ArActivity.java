@@ -634,7 +634,7 @@ public class ArActivity extends Activity implements SensorEventListener {
         float[] view = new float[16], proj = new float[16], vp = new float[16], inv = new float[16];
         final float[] batch = new float[7 * 6 * 14000]; int bn;
         final float[] COS = new float[29], SIN = new float[29];
-        float[] P0 = new float[3], P1 = new float[3]; boolean dragOK; float camY; volatile float lookDown; long fpsT0; int frames, fps;
+        float[] P0 = new float[3], P1 = new float[3]; boolean dragOK; float camY; volatile float lookDown; long fpsT0, lastOk; int frames, fps, okFrames, trackPct; String lastReason = "";
 
         @Override public void onSurfaceCreated(GL10 g, EGLConfig c) {
             for (int i = 0; i <= 28; i++) { COS[i] = (float) Math.cos(i * Math.PI * 2 / 28); SIN[i] = (float) Math.sin(i * Math.PI * 2 / 28); }
@@ -669,13 +669,19 @@ public class ArActivity extends Activity implements SensorEventListener {
             if (fr.getTimestamp() == 0) return;
             drawBackground();
             long now = SystemClock.elapsedRealtime();
-            frames++; if (now - fpsT0 >= 1000) { fps = frames; frames = 0; fpsT0 = now; }
+            frames++; if (now - fpsT0 >= 1000) { fps = frames; trackPct = frames > 0 ? okFrames * 100 / frames : 0; frames = 0; okFrames = 0; fpsT0 = now; }
 
             com.google.ar.core.Camera cam = fr.getCamera();
             boolean tr = cam.getTrackingState() == TrackingState.TRACKING;
-            camTrack = tr;
-            dbg = "Kamera takibi " + (tr ? "VAR" : "YOK") + " · " + fps + " fps";
-            if (!tr) { touches.clear(); return; }
+            if (tr) { lastOk = now; okFrames++; } else lastReason = cam.getTrackingFailureReason().name();
+            // anlık kopmalar yok sayılır: son 0,8 sn içinde takip olduysa "var" kabul
+            camTrack = now - lastOk < 800;
+            dbg = "Kamera takibi " + (camTrack ? "VAR" : "YOK (" + lastReason + ")") + " · %" + trackPct + " · " + fps + " fps";
+            if (!tr) {
+                if (camTrack && phase >= DRAG && phase != RESULT) { bn = 0; drawLanes(phase == DRAG ? laneLen : laneLen); flush(); }
+                if (!camTrack) touches.clear();
+                return;   // kısa kopmada dokunuşlar kuyrukta bekler
+            }
             float[] t = cam.getPose().getTranslation(); camY = t[1];
             Pose dpo = cam.getDisplayOrientedPose(); float[] zz = dpo.getZAxis(), yy = dpo.getYAxis();
             lookDown = -zz[1];
