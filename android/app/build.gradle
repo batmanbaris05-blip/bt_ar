@@ -6,8 +6,8 @@ android {
         applicationId 'com.btteknoloji.tarama'
         minSdk 24
         targetSdk 34
-        versionCode 32
-        versionName '3.4'
+        versionCode 33
+        versionName '3.5'
     }
     compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
 }

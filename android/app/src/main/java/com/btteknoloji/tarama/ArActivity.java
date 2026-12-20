@@ -617,6 +617,7 @@ public class ArActivity extends Activity implements SensorEventListener {
                 c.setFocusMode(Config.FocusMode.FIXED);
                 if (session.isDepthModeSupported(Config.DepthMode.AUTOMATIC)) c.setDepthMode(Config.DepthMode.AUTOMATIC);
                 c.setLightEstimationMode(Config.LightEstimationMode.DISABLED);
+                c.setInstantPlacementMode(Config.InstantPlacementMode.LOCAL_Y_UP);   // zemin düzlemi henüz yokken de nokta konabilsin
                 session.configure(c);
                 loadCamConfigs();
                 int saved = getPreferences(MODE_PRIVATE).getInt("camcfg", -1);
@@ -773,7 +774,7 @@ public class ArActivity extends Activity implements SensorEventListener {
             if (a == 1 && phase == CAMERA) {
                 if (lookDown > -0.35f) { ui.post(() -> toast("Telefonu yere doğru eğin (ekranda zemin görünsün), sonra basın")); return; }
                 HitResult h = floorHit(fr, x, y);
-                if (h == null) { ui.post(() -> toast("Zemin henüz tanınmadı: telefonu yere tutup 2-3 saniye yavaşça gezdirin, sonra basın")); return; }
+                if (h == null) { ui.post(() -> toast("Zemin bulunamadı: telefonu yerinde döndürmeyin, 1-2 adım yana ve ileri yürüyerek yavaşça gezdirin")); return; }
                 // nokta, ölçüm uygulamalarındaki gibi gerçek zemine çapa ile sabitlenir
                 if (anchor != null) anchor.detach();
                 anchor = h.createAnchor(); anchor0 = anchor.getPose();
@@ -819,7 +820,27 @@ public class ArActivity extends Activity implements SensorEventListener {
                     if (camY - h.getHitPose().ty() > 0.2f && h.getDistance() < 6f) depth = h;
                 }
             }
-            return depth;
+            if (depth != null) return depth;
+            // ölçüm uygulamalarındaki gibi: düzlem henüz yoksa hemen yaklaşık zemine koy, ARCore zemini bulunca çapa kendiliğinden düzelir
+            try {
+                for (HitResult h : fr.hitTestInstantPlacement(x, y, approxDist(x, y)))
+                    if (h.getTrackable() instanceof InstantPlacementPoint) return h;
+            } catch (Throwable ignored) { }
+            return null;
+        }
+        /** Dokunulan ışın boyunca, 1,2 m yükseklikteki zemine yaklaşık uzaklık (m) */
+        float approxDist(float x, float y) {
+            float nx = 2 * x / vw - 1, ny = 1 - 2 * y / vh;
+            float[] A = new float[4], B = new float[4];
+            android.opengl.Matrix.multiplyMV(A, 0, inv, 0, new float[]{nx, ny, -1, 1}, 0);
+            android.opengl.Matrix.multiplyMV(B, 0, inv, 0, new float[]{nx, ny, 1, 1}, 0);
+            for (int i = 0; i < 3; i++) { A[i] /= A[3]; B[i] /= B[3]; }
+            float dx = B[0] - A[0], dy = B[1] - A[1], dz = B[2] - A[2];
+            float len = (float) Math.sqrt(dx * dx + dy * dy + dz * dz);
+            float sin = len > 1e-6f ? -dy / len : 0.5f;
+            if (sin < 0.25f) sin = 0.25f;
+            float d = 1.2f / sin;
+            return Math.max(0.6f, Math.min(d, 5f));
         }
         boolean estimated, lastEst;
         /** Hat çerçevesini sabitle: O = 1. hattın başı, D = ileri, Rv = sağ */
