@@ -751,6 +751,13 @@ public class ArActivity extends Activity implements SensorEventListener {
             int ph = phase;
             // tahmini zemin kullanıldıysa gerçek zemin bulununca yükseklik bir kez düzeltilir
             if (ph >= DRAWN) followAnchor();
+            if (ph == DRAG && anchor != null && anchor.getTrackingState() == TrackingState.TRACKING) {
+                // çizgiyi uzatırken de iki uç çapadan okunur: ARCore dünyayı düzeltse bile çizgi zeminde sabit kalır
+                Pose ap = anchor.getPose();
+                float[] o = ap.getTranslation(), q = ap.transformPoint(P1l);
+                System.arraycopy(o, 0, P0, 0, 3);
+                System.arraycopy(q, 0, P1, 0, 3);
+            }
             if (ph == DRAG) {
                 setFrame(P0, P1);
                 drawFirst((float) Math.hypot(P1[0] - P0[0], P1[2] - P0[2]));
@@ -761,7 +768,7 @@ public class ArActivity extends Activity implements SensorEventListener {
             if (snapReq) { snapReq = false; grab(); }
         }
 
-        Anchor anchor; Pose anchor0; final float[] Dl = new float[3];
+        Anchor anchor; Pose anchor0; final float[] Dl = new float[3]; final float[] P1l = new float[3];   // P1l: bitiş ucu, çapaya göre
         void onTouch(Frame fr, int a, float x, float y) {
             if (a == 1 && phase == CAMERA) {
                 if (lookDown > -0.35f) { ui.post(() -> toast("Telefonu yere doğru eğin (ekranda zemin görünsün), sonra basın")); return; }
@@ -772,16 +779,20 @@ public class ArActivity extends Activity implements SensorEventListener {
                 anchor = h.createAnchor(); anchor0 = anchor.getPose();
                 float[] p = anchor0.getTranslation();
                 System.arraycopy(p, 0, P0, 0, 3); System.arraycopy(p, 0, P1, 0, 3);
+                P1l[0] = P1l[1] = P1l[2] = 0;
                 phase = DRAG;
             } else if (a == 2 && phase == DRAG) {
                 float[] p = rayFloor(x, y, P0[1]);
-                if (p != null && Math.hypot(p[0] - P0[0], p[2] - P0[2]) < 20) System.arraycopy(p, 0, P1, 0, 3);
+                if (p != null && Math.hypot(p[0] - P0[0], p[2] - P0[2]) < 20) {
+                    System.arraycopy(p, 0, P1, 0, 3);
+                    if (anchor != null) { float[] l = anchor.getPose().inverse().transformPoint(p); System.arraycopy(l, 0, P1l, 0, 3); }
+                }
             } else if (a == 3 && phase == DRAG) {
                 float len = (float) Math.hypot(P1[0] - P0[0], P1[2] - P0[2]);
                 if (len < 0.5f) { phase = CAMERA; ui.post(() -> toast("Noktadan basılı tutup parmağınızı ileri doğru çekin")); return; }
                 laneLen = Math.round(len * 10) / 10f;
                 setFrame(P0, P1);
-                float[] dl = anchor0.inverse().rotateVector(new float[]{D[0], 0, D[2]});
+                float[] dl = (anchor != null ? anchor.getPose() : anchor0).inverse().rotateVector(new float[]{D[0], 0, D[2]});
                 System.arraycopy(dl, 0, Dl, 0, 3);
                 phase = DRAWN;
                 ui.post(() -> Beeper.tone(1000, 70));
