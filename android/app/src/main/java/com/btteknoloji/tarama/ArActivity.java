@@ -117,6 +117,7 @@ public class ArActivity extends Activity implements SensorEventListener {
         dbgTxt = Ui.text(this, "", 12, 0xFFFFFFFF, true); dbgTxt.setShadowLayer(4, 0, 0, Color.BLACK); dbgTxt.setGravity(Gravity.CENTER);
         dbgTxt.setBackground(Ui.pill(this, 0x99000000, 0)); dbgTxt.setPadding(dp(12), dp(6), dp(12), dp(6));
         dbgTxt.setOnClickListener(v -> nextCamConfig());
+        dbgTxt.setOnLongClickListener(v -> { nextMode(); return true; });
         LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(-2, -2); dlp.gravity = Gravity.CENTER_HORIZONTAL; dlp.topMargin = dp(6);
         top.addView(dbgTxt, dlp);
         heardTxt = Ui.pillText(this, "", 0xCC201813, Ui.GOLD, 0); heardTxt.setTextSize(14); heardTxt.setVisibility(View.GONE);
@@ -210,6 +211,40 @@ public class ArActivity extends Activity implements SensorEventListener {
     void retake() { if (phase >= SCAN) return; phase = CAMERA; }
     void newScan() { data = null; bSum = null; bCnt = null; lane = 0; laneState = WAIT_CAL; paused = false; phase = CAMERA; }
 
+    // =================================================================== ARCore ayar modları (takip yüzdesini canlı karşılaştırmak için)
+    static final String[] MODES = {"varsayılan", "odak otomatik", "derinlik kapalı", "görüntü sabitleme (EIS)", "odak otomatik + derinlik kapalı", "sade (ARCore varsayılanı)"};
+    int modeIdx = 0;
+    Config buildConfig(int m) {
+        Config c = new Config(session);
+        c.setInstantPlacementMode(Config.InstantPlacementMode.LOCAL_Y_UP);   // zemin düzlemi yokken de nokta konabilsin
+        if (m == 5) return c;                                                // ARCore'un kendi varsayılanları
+        c.setPlaneFindingMode(Config.PlaneFindingMode.HORIZONTAL);
+        c.setUpdateMode(Config.UpdateMode.BLOCKING);
+        c.setLightEstimationMode(Config.LightEstimationMode.DISABLED);
+        c.setFocusMode((m == 1 || m == 4) ? Config.FocusMode.AUTO : Config.FocusMode.FIXED);
+        boolean depth = !(m == 2 || m == 4);
+        c.setDepthMode(depth && session.isDepthModeSupported(Config.DepthMode.AUTOMATIC) ? Config.DepthMode.AUTOMATIC : Config.DepthMode.DISABLED);
+        if (m == 3) {
+            try { if (session.isImageStabilizationModeSupported(Config.ImageStabilizationMode.EIS)) c.setImageStabilizationMode(Config.ImageStabilizationMode.EIS); }
+            catch (Throwable ignored) { }
+        }
+        return c;
+    }
+    /** Bilgi kutusuna uzun basınca: sıradaki ARCore ayar modunu dene */
+    void nextMode() {
+        if (session == null || phase >= SCAN) return;
+        modeIdx = (modeIdx + 1) % MODES.length;
+        try {
+            session.pause();
+            session.configure(buildConfig(modeIdx));
+            session.resume();
+            getPreferences(MODE_PRIVATE).edit().putInt("mode", modeIdx).apply();
+            phase = CAMERA;
+        } catch (Exception e) { toast("Bu mod açılamadı: " + e.getClass().getSimpleName()); }
+        updateCamInfo();
+        toast("Mod " + (modeIdx + 1) + "/" + MODES.length + ": " + MODES[modeIdx] + " — 5 sn bekleyip yüzdeye bakın");
+    }
+
     // =================================================================== kamera ayarı denemesi
     final java.util.ArrayList<CameraConfig> camCfgs = new java.util.ArrayList<>(); int camIdx = -1;
     void loadCamConfigs() {
@@ -227,7 +262,8 @@ public class ArActivity extends Activity implements SensorEventListener {
             camInfo = "Kamera ayarı " + (camIdx < 0 ? "varsayılan" : (camIdx + 1) + "/" + camCfgs.size()) + ": "
                     + cc.getImageSize().getWidth() + "x" + cc.getImageSize().getHeight() + " · " + cc.getFpsRange().getUpper() + "fps · "
                     + (cc.getDepthSensorUsage() == CameraConfig.DepthSensorUsage.REQUIRE_AND_USE ? "derinlik sensörü" : "sensörsüz")
-                    + "\n(değiştirmek için bu kutuya dokun)";
+                    + "\nMod " + (modeIdx + 1) + "/" + MODES.length + ": " + MODES[modeIdx]
+                    + "\n(dokun: kamera · uzun bas: mod)";
         } catch (Exception e) { camInfo = "Kamera ayarı okunamadı"; }
     }
     /** Kutuya her dokunuşta sıradaki kamera ayarını dene; en iyisi kaydedilir */
@@ -611,14 +647,9 @@ public class ArActivity extends Activity implements SensorEventListener {
                     case INSTALLED: break;
                 }
                 session = new Session(this);
-                Config c = new Config(session);
-                c.setPlaneFindingMode(Config.PlaneFindingMode.HORIZONTAL);
-                c.setUpdateMode(Config.UpdateMode.BLOCKING);
-                c.setFocusMode(Config.FocusMode.FIXED);
-                if (session.isDepthModeSupported(Config.DepthMode.AUTOMATIC)) c.setDepthMode(Config.DepthMode.AUTOMATIC);
-                c.setLightEstimationMode(Config.LightEstimationMode.DISABLED);
-                c.setInstantPlacementMode(Config.InstantPlacementMode.LOCAL_Y_UP);   // zemin düzlemi henüz yokken de nokta konabilsin
-                session.configure(c);
+                modeIdx = getPreferences(MODE_PRIVATE).getInt("mode", 0);
+                if (modeIdx < 0 || modeIdx >= MODES.length) modeIdx = 0;
+                session.configure(buildConfig(modeIdx));
                 loadCamConfigs();
                 int saved = getPreferences(MODE_PRIVATE).getInt("camcfg", -1);
                 if (saved >= 0 && saved < camCfgs.size()) { camIdx = saved; session.setCameraConfig(camCfgs.get(saved)); }
