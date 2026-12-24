@@ -43,9 +43,24 @@ public final class Ui {
         return s;
     }
 
+    /** Kalibrasyon halkası: progress 0..1 dolar ve yüzde yazar; bitince (value) ölçülen zemin değeri yazılır */
+    public static void calibRing(Canvas c, Paint p, float cx, float cy, float R, float progress, float value) {
+        boolean done = progress >= 1f;
+        p.setStyle(Paint.Style.FILL); p.setColor(0xF00D0B09); c.drawCircle(cx, cy, R * 1.12f, p);
+        p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(R * 0.14f); p.setColor(0xFF3A332B); c.drawCircle(cx, cy, R, p);
+        p.setStrokeCap(Paint.Cap.ROUND); p.setColor(done ? GREEN : GOLD);
+        c.drawArc(new RectF(cx - R, cy - R, cx + R, cy + R), -90, 360 * Math.min(1f, progress), false, p);
+        p.setStrokeCap(Paint.Cap.BUTT);
+        p.setStyle(Paint.Style.FILL); p.setTextAlign(Paint.Align.CENTER); p.setFakeBoldText(true); p.setColor(Color.WHITE);
+        p.setTextSize(R * 0.42f);
+        c.drawText(done ? String.format(new java.util.Locale("tr", "TR"), "%.1f", value) : "%" + Math.round(progress * 100), cx, cy + R * 0.14f, p);
+        p.setFakeBoldText(false); p.setTextSize(R * 0.14f); p.setColor(0xFFCCCCCC);
+        c.drawText(done ? "µT · zemin hazır" : "kalibrasyon", cx, cy + R * 0.45f, p);
+    }
+
     /** Yuvarlak simge düğmesi */
     public static class RoundButton extends View {
-        public static final int TARGET = 0, PLAY = 1, PAUSE = 2, NEXT = 3, MIC = 4, CLOSE = 5, REFRESH = 6, CAMERA = 7;
+        public static final int TARGET = 0, PLAY = 1, PAUSE = 2, NEXT = 3, MIC = 4, CLOSE = 5, REFRESH = 6, CAMERA = 7, STOP = 8, SPEAKER = 9;
         int icon; boolean filled, off; final int size;
         final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG); final Path pt = new Path();
         public RoundButton(Context c, int icon, int sizeDp) { super(c); this.icon = icon; size = dp(c, sizeDp); setClickable(true); }
@@ -97,6 +112,15 @@ public final class Ui {
                     c.drawArc(cx - k * .6f, cy - k * .6f, cx + k * .6f, cy + k * .6f, 30, 290, false, p);
                     p.setStyle(Paint.Style.FILL);
                     pt.moveTo(cx + k * .75f, cy - k * .05f); pt.lineTo(cx + k * .3f, cy - k * .05f); pt.lineTo(cx + k * .6f, cy + k * .4f); pt.close(); c.drawPath(pt, p);
+                    break;
+                case STOP:
+                    p.setStyle(Paint.Style.FILL); c.drawRoundRect(cx - k * .45f, cy - k * .45f, cx + k * .45f, cy + k * .45f, k * .1f, k * .1f, p);
+                    break;
+                case SPEAKER:
+                    p.setStyle(Paint.Style.FILL); c.drawRect(cx - k * .65f, cy - k * .25f, cx - k * .3f, cy + k * .25f, p);
+                    pt.moveTo(cx - k * .3f, cy - k * .25f); pt.lineTo(cx + k * .1f, cy - k * .6f); pt.lineTo(cx + k * .1f, cy + k * .6f); pt.lineTo(cx - k * .3f, cy + k * .25f); pt.close(); c.drawPath(pt, p);
+                    p.setStyle(Paint.Style.STROKE); c.drawArc(cx - k * .2f, cy - k * .5f, cx + k * .65f, cy + k * .5f, -55, 110, false, p);
+                    if (off) { p.setColor(0xFFFF5040); c.drawLine(cx - k * .7f, cy - k * .7f, cx + k * .7f, cy + k * .7f, p); }
                     break;
                 case CAMERA:
                     p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(size * 0.05f);

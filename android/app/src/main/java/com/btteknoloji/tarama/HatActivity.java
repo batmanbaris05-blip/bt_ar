@@ -28,7 +28,7 @@ public class HatActivity extends Activity implements SensorEventListener {
     final MagFilter filt = new MagFilter(15, 0.12f);
     float smooth, base = Float.NaN, noise; long lastRead, lastBeep;
 
-    final ArrayList<Float> ref = new ArrayList<>(); boolean refOn; long refT0;
+    final ArrayList<Float> ref = new ArrayList<>(); boolean refOn; long refT0, refDoneAt; int refStep;
     boolean walking; long walkT0;
     final ArrayList<long[]> times = new ArrayList<>(); final ArrayList<Float> vals = new ArrayList<>();
     int lane = 0; ScanData data;
@@ -51,7 +51,7 @@ public class HatActivity extends Activity implements SensorEventListener {
         root.setBackgroundColor(Ui.PANEL); root.setPadding(dp(16), dp(34), dp(16), dp(18));
         TextView title = Ui.text(this, "Hat Haritası (kamerasız)", 22, Color.WHITE, true); title.setGravity(Gravity.CENTER);
         root.addView(title);
-        status = Ui.text(this, "", 17, Color.WHITE, true); status.setGravity(Gravity.CENTER); status.setMinLines(3);
+        status = Ui.text(this, "", 17, Color.WHITE, true); status.setGravity(Gravity.CENTER); status.setMinLines(4);
         status.setPadding(0, dp(8), 0, dp(8));
         root.addView(status);
         map = new MapView(this);
@@ -125,7 +125,7 @@ public class HatActivity extends Activity implements SensorEventListener {
         if (walking) { toast("Yürürken sıfırlanmaz"); return; }
         if (data != null) { toast("Tarama sürerken zemin değişmez"); return; }
         if (!alive()) { toast("Manyetik sensör verisi yok"); return; }
-        ref.clear(); refOn = true; refT0 = SystemClock.elapsedRealtime();
+        ref.clear(); refOn = true; refT0 = SystemClock.elapsedRealtime(); refStep = -1; refDoneAt = 0;
     }
 
     void startLane() {
@@ -177,10 +177,11 @@ public class HatActivity extends Activity implements SensorEventListener {
 
     final Runnable tick = new Runnable() { public void run() {
         long now = SystemClock.elapsedRealtime();
+        if (refOn && (now - refT0) / 300 != refStep && now - refT0 < 3000) { refStep = (int) ((now - refT0) / 300); Beeper.tone(1500 + refStep * 60, 60); }
         if (refOn && now - refT0 >= 3000) {
             refOn = false; float s = 0, s2 = 0; int n = ref.size();
             for (float v : ref) { s += v; s2 += v * v; }
-            if (n >= 10) { base = s / n; noise = (float) Math.sqrt(Math.max(0, s2 / n - base * base)); Beeper.tone(1200, 120); }
+            if (n >= 10) { base = s / n; noise = (float) Math.sqrt(Math.max(0, s2 / n - base * base)); Beeper.tone(2200, 250); refDoneAt = now; }
             else toast("Ölçüm alınamadı, tekrar deneyin");
         }
         float d = Float.isNaN(base) ? 0 : smooth - base;
@@ -200,6 +201,7 @@ public class HatActivity extends Activity implements SensorEventListener {
             t = String.format(TR, "Hat %d / %d · %.0f m\nHattın %s ucunda durun (ilk hattan %d cm sağda)\nHazırsanız BAŞLA", lane + 1, nLanes, length,
                     back ? "UZAK" : "BAŞ", Math.round(spacing * 100) * lane);
         }
+        if (!Float.isNaN(base) && !refOn) t += String.format(TR, "\nZemin: %.1f µT", base);
         status.setText(t);
         go.setText(walking ? "BİTTİ" : lane >= nLanes ? "ANALİZ" : "BAŞLA");
         map.invalidate();
@@ -234,6 +236,9 @@ public class HatActivity extends Activity implements SensorEventListener {
                 p.setColor(l == lane ? Ui.GOLD : Color.WHITE); c.drawText("Hat " + (l + 1), cx, ht - dp(4), p);
             }
             p.setColor(0xFFAAAAAA); c.drawText(String.format(TR, "%.0f m", length), w / 2, dp(14), p);
+            long now = SystemClock.elapsedRealtime();
+            boolean done = refDoneAt > 0 && now - refDoneAt < 1800;
+            if (refOn || done) Ui.calibRing(c, p, w / 2, ht / 2, Math.min(w, ht) * 0.34f, refOn ? Math.min(1f, (now - refT0) / 3000f) : 1f, base);
         }
         void paint(Canvas c, float cx, float half, float top, float bot, float f, float v, float range) {
             float y = bot - (bot - top) * f;

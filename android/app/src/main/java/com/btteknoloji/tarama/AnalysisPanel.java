@@ -150,7 +150,7 @@ public class AnalysisPanel extends FrameLayout {
     public void setData(ScanData data, Bitmap snap) {
         d = data; snapshot = snap; selLane = d.peakLane; gain = 1f; shape = 0f; h3d = .2f;
         barA.setProgress(0); barB.setProgress(100); barH.setProgress(50); selA = 0; selB = 1; selH = 0;
-        map2d.cache = null;
+        map2d.cache = null; map2d.zoom = 1; map2d.panX = map2d.panY = 0; map3d.zoom = 1;
         setTab(snap != null ? 0 : 1);
     }
     public void setSnapshot(Bitmap b) { snapshot = b; snapImg.setImageBitmap(b); setTab(0); }
@@ -243,7 +243,30 @@ public class AnalysisPanel extends FrameLayout {
     class Map2DView extends View {
         Bitmap cache; float shapeArea; boolean edge;
         final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG), bp = new Paint(Paint.FILTER_BITMAP_FLAG);
-        Map2DView(Context c) { super(c); }
+        float zoom = 1f, panX, panY, lx, ly;
+        final ScaleGestureDetector pinch; final GestureDetector taps;
+        Map2DView(Context c) {
+            super(c);
+            pinch = new ScaleGestureDetector(c, new ScaleGestureDetector.SimpleOnScaleGestureListener() {
+                @Override public boolean onScale(ScaleGestureDetector g) { zoom = Math.max(0.5f, Math.min(5f, zoom * g.getScaleFactor())); invalidate(); return true; }
+            });
+            taps = new GestureDetector(c, new GestureDetector.SimpleOnGestureListener() {
+                @Override public boolean onDoubleTap(MotionEvent e) { zoom = 1; panX = panY = 0; invalidate(); return true; }
+            });
+        }
+
+        @SuppressLint("ClickableViewAccessibility")
+        @Override public boolean onTouchEvent(MotionEvent e) {
+            pinch.onTouchEvent(e); taps.onTouchEvent(e);
+            // büyütülmüşken ya da iki parmakta sayfa kaymasın
+            getParent().requestDisallowInterceptTouchEvent(zoom > 1.01f || e.getPointerCount() > 1);
+            if (e.getActionMasked() == MotionEvent.ACTION_MOVE && e.getPointerCount() == 1 && !pinch.isInProgress() && zoom > 1.01f) {
+                panX += e.getX() - lx; panY += e.getY() - ly; invalidate();
+            }
+            int keep = e.getActionMasked() == MotionEvent.ACTION_POINTER_UP && e.getActionIndex() == 0 ? 1 : 0;
+            lx = e.getX(keep); ly = e.getY(keep);
+            return true;
+        }
 
         void computeShape() {
             shapeArea = 0; edge = false;
@@ -273,7 +296,11 @@ public class AnalysisPanel extends FrameLayout {
             return Bitmap.createBitmap(px, bw, bh, Bitmap.Config.ARGB_8888);
         }
 
-        @Override protected void onDraw(Canvas c) { if (d != null) render(c, getWidth(), getHeight()); }
+        @Override protected void onDraw(Canvas c) {
+            if (d == null) return;
+            c.save(); c.translate(panX, panY); c.scale(zoom, zoom, getWidth() / 2f, getHeight() / 2f);
+            render(c, getWidth(), getHeight()); c.restore();
+        }
 
         void render(Canvas c, float w, float h) {
             if (cache == null) cache = build();
@@ -299,7 +326,7 @@ public class AnalysisPanel extends FrameLayout {
             c.drawText(f("%.2f m", L), x0 + rw + dp(4), y0 + dp(10), p);
             c.drawText("0", x0 + rw + dp(4), y0 + rh, p);
             p.setTextAlign(Paint.Align.CENTER);
-            c.drawText(f("▲ başlangıç · en %.2f m", W), x0 + rw / 2, y0 + rh + dp(16), p);
+            c.drawText(f("▲ başlangıç · en %.2f m · iki parmakla büyüt", W), x0 + rw / 2, y0 + rh + dp(16), p);
         }
     }
 
@@ -308,12 +335,22 @@ public class AnalysisPanel extends FrameLayout {
         float yaw = .35f, pitch = .95f, lx, ly, dx0, dy0;
         boolean under = true;                         // yer altı (tahmini derinlik) görünümü
         final RectF chip = new RectF();
+        float zoom = 1f; boolean pinched; ScaleGestureDetector pinch;
         final Paint p = new Paint(), lp = new Paint(Paint.ANTI_ALIAS_FLAG);
         final Path path = new Path();
-        Map3DView(Context c) { super(c); }
+        Map3DView(Context c) {
+            super(c);
+            pinch = new ScaleGestureDetector(c, new ScaleGestureDetector.SimpleOnScaleGestureListener() {
+                @Override public boolean onScale(ScaleGestureDetector g) { zoom = Math.max(0.5f, Math.min(5f, zoom * g.getScaleFactor())); invalidate(); return true; }
+            });
+        }
 
         @SuppressLint("ClickableViewAccessibility")
         @Override public boolean onTouchEvent(MotionEvent e) {
+            pinch.onTouchEvent(e);
+            if (e.getPointerCount() > 1) { pinched = true; return true; }           // iki parmak: yalnız büyüt/küçült
+            if (e.getAction() == MotionEvent.ACTION_DOWN) pinched = false;
+            else if (pinched) return true;
             if (e.getAction() == MotionEvent.ACTION_UP && Math.hypot(e.getX() - dx0, e.getY() - dy0) < dp(10) && chip.contains(e.getX(), e.getY())) { under = !under; invalidate(); return true; }
             if (e.getAction() == MotionEvent.ACTION_DOWN) { dx0 = e.getX(); dy0 = e.getY(); lx = e.getX(); ly = e.getY(); getParent().requestDisallowInterceptTouchEvent(true); return true; }
             if (e.getAction() == MotionEvent.ACTION_MOVE) {
@@ -340,7 +377,7 @@ public class AnalysisPanel extends FrameLayout {
             float L = d.length, W = Math.max(d.width(), L * 0.75f), R = d.range(gain), M = Math.max(W, L);   // ince alan 3D'de genişletilir
             float[][] v = new float[C][Rr], X = new float[C][Rr], Y = new float[C][Rr], Z = new float[C][Rr];
             float ca = (float) Math.cos(yaw), sa = (float) Math.sin(yaw), cb = (float) Math.cos(pitch), sb = (float) Math.sin(pitch);
-            float sc = Math.min(getWidth(), getHeight()) * 0.95f / M, cx = getWidth() / 2f, cy = getHeight() / 2f;
+            float sc = Math.min(getWidth(), getHeight()) * 0.95f / M * zoom, cx = getWidth() / 2f, cy = getHeight() / 2f;
             for (int i = 0; i < C; i++) for (int j = 0; j < Rr; j++) {
                 float val = d.at((i + .5f) / C * d.nLanes - .5f, j / (float) (Rr - 1) * (d.rows - 1));
                 v[i][j] = val;
@@ -440,7 +477,7 @@ public class AnalysisPanel extends FrameLayout {
             c.drawText(under ? "Yer altı: AÇIK" : "Yer altı: KAPALI", chip.centerX(), chip.centerY() + dp(5), lp);
             }
             lp.setColor(0xFFBBBBBB); lp.setTextSize(dp(11));
-            c.drawText("Döndürmek için sürükleyin", getWidth() / 2f, getHeight() - dp(8), lp);
+            c.drawText("Sürükle: döndür · iki parmak: büyüt-küçült", getWidth() / 2f, getHeight() - dp(8), lp);
         }
     }
 

@@ -19,9 +19,9 @@ public class PointerActivity extends Activity implements SensorEventListener {
     final MagFilter filt = new MagFilter(15, 0.12f);
     Sensor acc; final float[] grav = new float[3], gRef = new float[3]; boolean gOk; long calmSince;
     float shown = 0, peak = 0;
-    boolean sound = true, collecting; long refT0, lastBeep;
+    boolean sound = true, collecting, running; long refT0, lastBeep, refDoneAt; int refStep;
     final java.util.ArrayList<Float> ref = new java.util.ArrayList<>();
-    Gauge gauge; TextView hint; Ui.RoundButton bRef, bSound, bMic; VoiceCommands voice; boolean voiceWanted = true;
+    Gauge gauge; TextView hint; Ui.RoundButton bRef, bRun, bSound, bMic; TextView runLbl; VoiceCommands voice; boolean voiceWanted = true;
     Handler h = new Handler(Looper.getMainLooper());
 
     int dp(float v) { return Ui.dp(this, v); }
@@ -49,17 +49,26 @@ public class PointerActivity extends Activity implements SensorEventListener {
 
         LinearLayout bar = new LinearLayout(this); bar.setPadding(0, dp(12), 0, 0);
         bRef = new Ui.RoundButton(this, Ui.RoundButton.TARGET, 64);
-        bSound = new Ui.RoundButton(this, Ui.RoundButton.PLAY, 64);
-        Ui.RoundButton bPeak = new Ui.RoundButton(this, Ui.RoundButton.REFRESH, 64);
-        bar.addView(col(bRef, "Zemin ref."), new LinearLayout.LayoutParams(0, -2, 1f));
-        bar.addView(col(bPeak, "En yüksek sıfırla"), new LinearLayout.LayoutParams(0, -2, 1f));
-        bar.addView(col(bSound, "Ses"), new LinearLayout.LayoutParams(0, -2, 1f));
+        bRun = new Ui.RoundButton(this, Ui.RoundButton.PLAY, 82);
+        Ui.RoundButton bStop = new Ui.RoundButton(this, Ui.RoundButton.STOP, 64);
+        bar.addView(col(bRef, "Zemin ayarı"), new LinearLayout.LayoutParams(0, -2, 1f));
+        LinearLayout run = col(bRun, "Başlat"); runLbl = (TextView) run.getChildAt(1);
+        bar.addView(run, new LinearLayout.LayoutParams(0, -2, 1f));
+        bar.addView(col(bStop, "Bitir"), new LinearLayout.LayoutParams(0, -2, 1f));
         root.addView(bar);
+        bSound = new Ui.RoundButton(this, Ui.RoundButton.SPEAKER, 44);
+        top.addView(bSound, new FrameLayout.LayoutParams(-2, -2, Gravity.END | Gravity.CENTER_VERTICAL));
+        ((FrameLayout.LayoutParams) bSound.getLayoutParams()).rightMargin = dp(54);
         setContentView(root);
 
         close.setOnClickListener(v -> finish());
+        bStop.setOnClickListener(v -> finish());
         bRef.setOnClickListener(v -> startRef());
-        bPeak.setOnClickListener(v -> peak = 0);
+        bRun.setOnClickListener(v -> {
+            if (running) { running = false; return; }
+            running = true; peak = 0;
+            if (Float.isNaN(base)) startRef();           // önce zemin ayarı, bitince kendiliğinden başlar
+        });
         bSound.setOnClickListener(v -> { sound = !sound; bSound.setOff(!sound); });
         voice = new VoiceCommands(this, new VoiceCommands.Listener() {
             public void onHeard(String t) { onVoice(t); }
@@ -101,25 +110,26 @@ public class PointerActivity extends Activity implements SensorEventListener {
     void startRef() {
         if (!alive()) { Toast.makeText(this, "Manyetik sensör verisi yok", Toast.LENGTH_SHORT).show(); return; }
         synchronized (ref) { ref.clear(); }
-        refT0 = SystemClock.elapsedRealtime(); collecting = true;
+        refT0 = SystemClock.elapsedRealtime(); collecting = true; refStep = -1; refDoneAt = 0;
     }
     boolean alive() { return mag != null && has && SystemClock.elapsedRealtime() - lastRead < 1000; }
 
     Runnable tick = new Runnable() { public void run() {
         long now = SystemClock.elapsedRealtime();
+        if (collecting && (now - refT0) / 300 != refStep && now - refT0 < 3000) { refStep = (int) ((now - refT0) / 300); Beeper.tone(1500 + refStep * 60, 60); }   // ting ting
         if (collecting && now - refT0 >= 3000) {
             collecting = false; float s = 0, s2 = 0; int n;
             synchronized (ref) { n = ref.size(); for (float v : ref) { s += v; s2 += v * v; } }
             if (n >= 10) {
                 base = s / n; noise = (float) Math.sqrt(Math.max(0, s2 / n - base * base)); shown = 0; peak = 0;
-                System.arraycopy(grav, 0, gRef, 0, 3); Beeper.tone(1200, 120);
+                System.arraycopy(grav, 0, gRef, 0, 3); Beeper.tone(2200, 250); refDoneAt = now;
             }
         }
         boolean ok = alive();
         float d = Float.isNaN(base) ? 0 : smooth - base;
         float thr = Math.max(0.8f, noise * 3);
         boolean tilted = tilt() > 15;                      // sıfırlandığı açıdan çok farklı tutuluyor
-        if (!tilted && !collecting) {
+        if (running && !tilted && !collecting) {
             if (Math.abs(d) < thr) {
                 d = 0;                                       // gürültü bandı: sıfır göster
                 if (calmSince == 0) calmSince = now;
@@ -129,17 +139,23 @@ public class PointerActivity extends Activity implements SensorEventListener {
         }
         if (Math.abs(shown) > Math.abs(peak)) peak = shown;
         gauge.ok = ok; gauge.ready = !Float.isNaN(base); gauge.value = shown; gauge.total = smooth; gauge.peak = peak;
-        gauge.progress = collecting ? Math.min(1f, (now - refT0) / 3000f) : -1; gauge.noise = noise;
+        gauge.progress = collecting ? Math.min(1f, (now - refT0) / 3000f) : -1; gauge.noise = noise; gauge.running = running;
+        gauge.done = refDoneAt > 0 && now - refDoneAt < 1800; gauge.base = base;
         gauge.invalidate();
+        float zero = Math.max(0.8f, noise * 3);
         String t = mag == null ? "Bu telefonda manyetik sensör yok" : !ok ? "Sensör verisi gelmiyor"
-                : collecting ? "Zemin ölçülüyor… telefonu sabit tutun"
-                : Float.isNaN(base) ? "Temiz bir yerde Zemin ref. düğmesine basın"
-                : tilted ? "Telefonu sıfırladığınız açıda tutun (değer donduruldu)" : "Telefonu aynı açıda, yere paralel gezdirin";
+                : collecting ? "Zemin ayarlanıyor… telefonu sabit tutun"
+                : Float.isNaN(base) ? "Zemin ayarını yapın"
+                : !running ? "Zemin ayarı hazır · Başlat'a basın"
+                : tilted ? "Telefonu ayar yaptığınız açıda tutun"
+                : Math.abs(shown) < zero ? "Zemin normal" : shown > 0 ? "Artı sinyal" : "Eksi sinyal";
         if (!t.contentEquals(hint.getText())) hint.setText(t);
         bRef.setFilled(collecting);
+        bRun.setIcon(running ? Ui.RoundButton.PAUSE : Ui.RoundButton.PLAY); bRun.setFilled(running);
+        String rl = running ? "Dur" : "Başlat"; if (!rl.contentEquals(runLbl.getText())) runLbl.setText(rl);
         // ses: sapma büyüdükçe hızlanan ve incelen bip
         float a = Math.abs(shown);
-        if (sound && gauge.ready && !collecting && a > thr && now - lastBeep > Math.max(80, 650 - a * 30)) {
+        if (sound && running && gauge.ready && !collecting && a > thr && now - lastBeep > Math.max(80, 650 - a * 30)) {
             lastBeep = now;
             if (shown > 0) Beeper.tone(1100 + Math.min(a, RANGE) * 110, 45);      // artı (kırmızı): ince, kısa
             else Beeper.tone(260 + Math.min(a, RANGE) * 18, 110);                 // eksi (mavi): kalın, uzun
@@ -174,11 +190,12 @@ public class PointerActivity extends Activity implements SensorEventListener {
     @Override protected void onPause() { super.onPause(); sm.unregisterListener(this); voice.stop(); }
     @Override protected void onDestroy() { super.onDestroy(); h.removeCallbacksAndMessages(null); }
 
-    /** İbreli kadran: sıfır tam ortada (saat 12), sol eksi (mavi), sağ artı (kırmızı) */
+    /** Yuvarlak kadran: ortada büyük değer, eksi mavi / artı kırmızı ışıma, kenarda sıfırı saat 12'de olan ibre */
     static class Gauge extends View {
-        static final float HALF = 120f;                     // ortadan her iki yana derece
+        static final float HALF = 135f;
         static final int BLUE = 0xFF1E7BFF, RED = 0xFFFF3B30;
-        boolean ok, ready; float value, total, peak, progress = -1, noise;
+        boolean ok, ready, running, done; float base; float value, total, peak, progress = -1, noise;
+        float phase; long last;
         final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
         final RectF rf = new RectF();
         Gauge(Context c) { super(c); }
@@ -187,54 +204,48 @@ public class PointerActivity extends Activity implements SensorEventListener {
 
         @Override protected void onDraw(Canvas c) {
             float dn = getResources().getDisplayMetrics().density;
-            float cx = getWidth() / 2f, cy = getHeight() * 0.48f, R = Math.min(getWidth() * 0.43f, getHeight() * 0.38f);
-            float ringW = R * 0.17f;
-            rf.set(cx - R, cy - R, cx + R, cy + R);
-            // renkli yay
-            p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(ringW);
-            p.setColor(BLUE); c.drawArc(rf, -90 - HALF, HALF - 8, false, p);
-            p.setColor(Ui.GREEN); c.drawArc(rf, -98, 16, false, p);
-            p.setColor(RED); c.drawArc(rf, -82, HALF - 8, false, p);
-            // çizgiler ve sayılar
-            p.setTextAlign(Paint.Align.CENTER); p.setFakeBoldText(true);
+            float cx = getWidth() / 2f, cy = getHeight() / 2f, R = Math.min(getWidth(), getHeight()) * 0.45f;
+            boolean zero = !ready || Math.abs(value) < Math.max(0.8f, noise * 3);
+            int col = !ready ? 0xFF8A8278 : zero ? Ui.GREEN : value < 0 ? BLUE : RED;
+            // ışıma
+            p.setStyle(Paint.Style.FILL);
+            p.setShader(new RadialGradient(cx, cy, R * 0.86f, new int[]{ScanData.mix(col, Color.BLACK, .15f), ScanData.mix(col, Color.BLACK, .7f), 0xFF0A0807},
+                    new float[]{0f, .6f, 1f}, Shader.TileMode.CLAMP));
+            c.drawCircle(cx, cy, R * 0.86f, p);
+            p.setShader(null);
+            // dışa yayılan dalgalar: sinyal güçlendikçe hızlanır
+            long now = SystemClock.elapsedRealtime(); float dt = last == 0 ? 0 : Math.min(0.1f, (now - last) / 1000f); last = now;
+            if (running) phase = (phase + dt * (0.25f + Math.min(Math.abs(value), RANGE) / RANGE * 1.5f)) % 1f;
+            p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(2 * dn);
+            for (int k = 0; k < 4; k++) {
+                float f = (phase + k / 4f) % 1f;
+                p.setColor(Color.argb(Math.round(150 * (1 - f)), 255, 255, 255));
+                c.drawCircle(cx, cy, R * (0.34f + 0.5f * f), p);
+            }
+            // kenar ölçeği
             for (int k = -10; k <= 10; k++) {
-                float v = k * RANGE / 10, a = (float) Math.toRadians(angle(v)), ca = (float) Math.cos(a), sa = (float) Math.sin(a);
-                boolean big = k % 5 == 0;
-                float r1 = R - ringW / 2 - 3 * dn, r2 = r1 - (big ? 14 : 7) * dn;
-                p.setStyle(Paint.Style.STROKE); p.setStrokeWidth((big ? 2.5f : 1.2f) * dn); p.setColor(Color.WHITE);
-                c.drawLine(cx + r1 * ca, cy + r1 * sa, cx + r2 * ca, cy + r2 * sa, p);
-                if (big) {
-                    p.setStyle(Paint.Style.FILL); p.setTextSize(13 * dn);
-                    c.drawText(k == 0 ? "0" : String.format(TR, "%+.0f", v), cx + (r2 - 14 * dn) * ca, cy + (r2 - 14 * dn) * sa + 5 * dn, p);
-                }
+                float a = (float) Math.toRadians(angle(k * RANGE / 10)), ca = (float) Math.cos(a), sa = (float) Math.sin(a);
+                p.setStrokeWidth((k % 5 == 0 ? 3 : 1.5f) * dn); p.setColor(k == 0 ? Ui.GREEN : k < 0 ? BLUE : RED);
+                c.drawLine(cx + R * 0.9f * ca, cy + R * 0.9f * sa, cx + R * (k % 5 == 0 ? 1.0f : 0.96f) * ca, cy + R * (k % 5 == 0 ? 1.0f : 0.96f) * sa, p);
             }
-            if (progress >= 0) {                             // zemin ölçülürken ilerleme
-                p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(6 * dn); p.setColor(0xFFFF9A3C);
-                float r = R + ringW; rf.set(cx - r, cy - r, cx + r, cy + r);
-                c.drawArc(rf, -90, 360 * progress, false, p);
-            } else if (ready) {                              // en yüksek işareti
-                float a = (float) Math.toRadians(angle(peak));
-                p.setStyle(Paint.Style.FILL); p.setColor(Ui.GOLD);
-                c.drawCircle(cx + (R + ringW * 0.8f) * (float) Math.cos(a), cy + (R + ringW * 0.8f) * (float) Math.sin(a), 6 * dn, p);
+            rf.set(cx - R * 0.88f, cy - R * 0.88f, cx + R * 0.88f, cy + R * 0.88f);
+            p.setStrokeWidth(2.5f * dn); p.setColor(Ui.GOLD); c.drawCircle(cx, cy, R * 0.88f, p);
+            // ibre noktası
+            if (ready && ok && progress < 0) {
+                float a = (float) Math.toRadians(angle(value));
+                p.setStyle(Paint.Style.FILL); p.setColor(Color.WHITE);
+                c.drawCircle(cx + R * 0.88f * (float) Math.cos(a), cy + R * 0.88f * (float) Math.sin(a), 9 * dn, p);
+                p.setColor(col); c.drawCircle(cx + R * 0.88f * (float) Math.cos(a), cy + R * 0.88f * (float) Math.sin(a), 6 * dn, p);
             }
-            // ibre
-            int col = !ready ? 0xFF888888 : Math.abs(value) < Math.max(0.8f, noise * 3) ? Ui.GREEN : value < 0 ? BLUE : RED;
-            float a = (float) Math.toRadians(angle(ready && ok ? value : 0)), ca = (float) Math.cos(a), sa = (float) Math.sin(a);
-            Path needle = new Path();
-            needle.moveTo(cx + R * 0.92f * ca, cy + R * 0.92f * sa);
-            needle.lineTo(cx - 9 * dn * sa, cy + 9 * dn * ca);
-            needle.lineTo(cx + 9 * dn * sa, cy - 9 * dn * ca);
-            needle.close();
-            p.setStyle(Paint.Style.FILL); p.setColor(col); c.drawPath(needle, p);
-            p.setColor(Color.WHITE); c.drawCircle(cx, cy, 13 * dn, p);
-            p.setColor(col); c.drawCircle(cx, cy, 8 * dn, p);
             // değer
-            p.setColor(ready ? col : Color.WHITE); p.setTextSize(R * 0.3f);
-            String big = !ok ? "--" : ready ? String.format(TR, "%+.1f µT", value).replace('-', '−') : String.format(TR, "%.1f µT", total);
-            c.drawText(big, cx, cy + R * 0.72f, p);
-            p.setFakeBoldText(false); p.setColor(0xFFCCCCCC); p.setTextSize(13 * dn);
-            c.drawText(ready ? String.format(TR, "en yüksek %+.1f", peak) : "toplam alan", cx, cy + R * 0.72f + 22 * dn, p);
-            c.drawText("mavi = eksi (kalın ses)   ·   kırmızı = artı (ince ses)", cx, cy + R * 0.72f + 46 * dn, p);
+            p.setStyle(Paint.Style.FILL); p.setTextAlign(Paint.Align.CENTER); p.setFakeBoldText(true); p.setColor(Color.WHITE);
+            int n = Math.round(value);
+            String big = !ok || !ready ? "–" : n == 0 ? "0" : (n > 0 ? "+" : "−") + Math.abs(n);
+            p.setTextSize(R * 0.5f); c.drawText(big, cx, cy + R * 0.17f, p);
+            p.setFakeBoldText(false); p.setTextSize(R * 0.09f); p.setColor(0xFFCCCCCC);
+            c.drawText(ready ? String.format(TR, "µT · zemin %.1f", base) : "µT", cx, cy + R * 0.34f, p);   // ölçülen yer değeri hep görünür
+            if (ready) c.drawText(String.format(TR, "en yüksek %+.1f", peak), cx, cy + R * 0.5f, p);
+            if (progress >= 0 || done) Ui.calibRing(c, p, cx, cy, R * 0.84f, progress >= 0 ? progress : 1f, base);
         }
     }
 }
