@@ -24,6 +24,8 @@ public class VoiceCommands implements RecognitionListener {
 
     final Context ctx; final Listener lis; final Handler h = new Handler(Looper.getMainLooper());
     SpeechRecognizer sr; boolean on, onDevice, muted, deviceFailed; long mutedUntil;
+    // teşhis: bu dinleme turunda ses geldi mi, yarım metin ne
+    float loudest; boolean spoke; String partial = ""; String lastProblem = "";
     AudioManager am;
 
     public VoiceCommands(Context c, Listener l) { ctx = c; lis = l; }
@@ -75,6 +77,8 @@ public class VoiceCommands implements RecognitionListener {
         i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "tr-TR");
         i.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3);
         i.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1500);
+        i.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
+        loudest = -100; spoke = false; partial = "";
         // bazı telefonlar başlama sesini müzik kanalından çalar: başlarken kısa süre kıs (uygulama konuşmuyorsa)
         if (!onDevice && !lis.isTalking()) muteMusic(true);
         try { sr.startListening(i); } catch (Exception e) { muteMusic(false); again(1500); }
@@ -89,6 +93,7 @@ public class VoiceCommands implements RecognitionListener {
         if (r != null && !r.isEmpty() && !muted) {
             StringBuilder all = new StringBuilder();
             for (String s : r) all.append(s.toLowerCase(new Locale("tr", "TR"))).append(" | ");
+            lastProblem = "";
             lis.onStatus("Duydum: " + r.get(0));
             lis.onHeard(all.toString());
         }
@@ -102,7 +107,15 @@ public class VoiceCommands implements RecognitionListener {
         if (network && !onDevice && !deviceFailed && Build.VERSION.SDK_INT >= 33 && SpeechRecognizer.isOnDeviceRecognitionAvailable(ctx)) {
             create(true); again(500); return;
         }
-        // "bir şey duyulmadı" olağan; gerçek hatalar ekrana yazılır
+        if (e == SpeechRecognizer.ERROR_NO_MATCH || e == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) {
+            if (!partial.isEmpty() && System.currentTimeMillis() >= mutedUntil && !lis.isTalking()) {
+                lastProblem = ""; lis.onStatus("Duydum: " + partial);
+                lis.onHeard(partial.toLowerCase(new Locale("tr", "TR")));
+            } else if (inCall()) lastProblem = "Açık bir görüşme mikrofonu tutuyor, kapat";
+            else if (spoke || loudest > 4) lastProblem = "Ses geliyor ama anlaşılmadı";
+            else lastProblem = "Mikrofondan ses gelmiyor";
+        }
+        // gerçek hatalar da ekrana yazılır
         if (e != SpeechRecognizer.ERROR_NO_MATCH && e != SpeechRecognizer.ERROR_SPEECH_TIMEOUT)
             lis.onStatus(network ? "Ses tanıma internet istiyor (hata " + e + ")"
                     : e == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS ? "Google uygulamasının mikrofon izni kapalı (hata 9)"
@@ -110,12 +123,24 @@ public class VoiceCommands implements RecognitionListener {
                     : "Ses tanıma hatası " + e);
         again(e == SpeechRecognizer.ERROR_RECOGNIZER_BUSY || e == SpeechRecognizer.ERROR_CLIENT ? 1200 : 300);
     }
-    @Override public void onReadyForSpeech(Bundle b) { lis.onStatus("Dinliyorum, konuş"); h.postDelayed(() -> muteMusic(false), 150); }
-    @Override public void onBeginningOfSpeech() {}
-    @Override public void onRmsChanged(float v) {}
+    @Override public void onReadyForSpeech(Bundle b) { status(0); h.postDelayed(() -> muteMusic(false), 150); }
+    @Override public void onBeginningOfSpeech() { spoke = true; }
+    @Override public void onRmsChanged(float v) { loudest = Math.max(loudest, v); status(v); }
+    /** "Dinliyorum" + ses seviyesi çubuğu + son sorun */
+    void status(float v) {
+        StringBuilder bar = new StringBuilder();
+        for (int k = 0; k < 8; k++) bar.append(v > k * 1.25f ? '▮' : '▯');
+        lis.onStatus("Dinliyorum " + bar + (lastProblem.isEmpty() ? "" : "\n" + lastProblem));
+    }
+    boolean inCall() {
+        return am != null && (am.getMode() == AudioManager.MODE_IN_COMMUNICATION || am.getMode() == AudioManager.MODE_IN_CALL);
+    }
     @Override public void onBufferReceived(byte[] b) {}
     @Override public void onEndOfSpeech() {}
-    @Override public void onPartialResults(Bundle b) {}
+    @Override public void onPartialResults(Bundle b) {
+        ArrayList<String> r = b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
+        if (r != null && !r.isEmpty() && !r.get(0).isEmpty()) partial = r.get(0);
+    }
     @Override public void onEvent(int t, Bundle b) {}
 
     /** Duyulan metinde anahtar kelimelerden biri var mı */
