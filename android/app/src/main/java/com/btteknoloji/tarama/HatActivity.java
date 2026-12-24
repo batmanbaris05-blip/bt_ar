@@ -36,6 +36,8 @@ public class HatActivity extends Activity implements SensorEventListener {
     final Handler h = new Handler(Looper.getMainLooper());
     TextView status, go, refBtn, redoBtn, setBtn, dirBtn, heightBtn, pointerBtn, resultBtn;
     MapView map; AnalysisPanel panel;
+    TextureView preview; TextView camBtn; android.hardware.Camera cam; boolean camOn;
+    long lastDur;                       // bir önceki hattın süresi: canlı kareler buna göre ilerler
 
     int dp(float v) { return Ui.dp(this, v); }
     void toast(String s) { Toast.makeText(this, s, Toast.LENGTH_SHORT).show(); }
@@ -55,7 +57,17 @@ public class HatActivity extends Activity implements SensorEventListener {
         status.setPadding(0, dp(8), 0, dp(8));
         root.addView(status);
         map = new MapView(this);
-        root.addView(map, new LinearLayout.LayoutParams(-1, 0, 1f));
+        FrameLayout area = new FrameLayout(this);
+        preview = new TextureView(this); preview.setVisibility(View.INVISIBLE);
+        preview.setSurfaceTextureListener(new TextureView.SurfaceTextureListener() {
+            public void onSurfaceTextureAvailable(SurfaceTexture t, int w, int h) { openCam(); }
+            public void onSurfaceTextureSizeChanged(SurfaceTexture t, int w, int h) { fitPreview(); }
+            public boolean onSurfaceTextureDestroyed(SurfaceTexture t) { closeCam(); return true; }
+            public void onSurfaceTextureUpdated(SurfaceTexture t) {}
+        });
+        area.addView(preview, new FrameLayout.LayoutParams(-1, -1));
+        area.addView(map, new FrameLayout.LayoutParams(-1, -1));
+        root.addView(area, new LinearLayout.LayoutParams(-1, 0, 1f));
 
         go = Ui.pillText(this, "BAŞLA", Ui.GOLD, 0xFF1A1410, 0); go.setTextSize(26); go.setPadding(0, dp(18), 0, dp(18));
         LinearLayout.LayoutParams gl = new LinearLayout.LayoutParams(-1, -2); gl.topMargin = dp(10);
@@ -65,8 +77,14 @@ public class HatActivity extends Activity implements SensorEventListener {
         root.addView(row(refBtn, redoBtn, setBtn));
         dirBtn = small("Yürüyüş: tek yön"); resultBtn = small("Analiz"); heightBtn = small("Yükseklik: 20 cm");
         root.addView(row(dirBtn, heightBtn, resultBtn));
-        pointerBtn = small("Pointer modu");
-        root.addView(row(pointerBtn));
+        pointerBtn = small("Pointer modu"); camBtn = small("Kamera: kapalı");
+        root.addView(row(camBtn, pointerBtn));
+        camBtn.setOnClickListener(v -> {
+            if (camOn) { setCam(false); return; }
+            if (checkSelfPermission(android.Manifest.permission.CAMERA) != android.content.pm.PackageManager.PERMISSION_GRANTED)
+                requestPermissions(new String[]{android.Manifest.permission.CAMERA}, 7);
+            else setCam(true);
+        });
         pointerBtn.setOnClickListener(v -> {
             if (walking) { toast("Önce hattı bitirin"); return; }
             startActivity(new android.content.Intent(this, PointerActivity.class));   // tarama bu ekranda saklı kalır
@@ -100,6 +118,40 @@ public class HatActivity extends Activity implements SensorEventListener {
         });
         h.post(tick);
         h.post(this::settings);
+    }
+
+    // ---- arka kamera görüntüsü (yalnız arka plan; kareler ekrana sabittir)
+    void setCam(boolean on) {
+        camOn = on; camBtn.setText(on ? "Kamera: açık" : "Kamera: kapalı");
+        preview.setVisibility(on ? View.VISIBLE : View.INVISIBLE);
+        if (on) openCam(); else closeCam();
+        map.invalidate();
+    }
+    void openCam() {
+        if (!camOn || cam != null || !preview.isAvailable()) return;
+        try {
+            cam = android.hardware.Camera.open();
+            if (cam == null) throw new RuntimeException("arka kamera yok");
+            android.hardware.Camera.Parameters prm = cam.getParameters();
+            if (prm.getSupportedFocusModes().contains("continuous-picture")) { prm.setFocusMode("continuous-picture"); cam.setParameters(prm); }
+            cam.setDisplayOrientation(90);
+            cam.setPreviewTexture(preview.getSurfaceTexture());
+            cam.startPreview();
+            fitPreview();
+        } catch (Exception e) { closeCam(); setCam(false); toast("Kamera açılamadı"); }
+    }
+    void closeCam() { if (cam != null) { try { cam.stopPreview(); } catch (Exception ignored) {} cam.release(); cam = null; } }
+    /** Görüntüyü germeden alanı doldurur (kenarlardan kırpar) */
+    void fitPreview() {
+        if (cam == null || preview.getWidth() == 0) return;
+        android.hardware.Camera.Size sz = cam.getParameters().getPreviewSize();
+        float vw = preview.getWidth(), vh = preview.getHeight(), pw = sz.height, ph = sz.width;   // dik tutuş
+        float k = Math.max(vw / pw, vh / ph);
+        Matrix m = new Matrix(); m.setScale(pw * k / vw, ph * k / vh, vw / 2, vh / 2);
+        preview.setTransform(m);
+    }
+    @Override public void onRequestPermissionsResult(int rc, String[] perms, int[] res) {
+        if (rc == 7 && res.length > 0 && res[0] == android.content.pm.PackageManager.PERMISSION_GRANTED) setCam(true);
     }
 
     TextView small(String s) {
@@ -148,7 +200,7 @@ public class HatActivity extends Activity implements SensorEventListener {
             float s = length * Math.min(1f, times.get(i)[0] / (float) dur);
             data.add(lane, back ? length - s : s, vals.get(i), lane * spacing, height);
         }
-        data.done[lane] = true; lane++;
+        data.done[lane] = true; lane++; lastDur = dur;
         times.clear(); vals.clear();
         Beeper.tone(1500, 180);
         if (lane >= nLanes) { data.base = base; data.noise = noise; data.build(); showResult(); }
@@ -208,42 +260,59 @@ public class HatActivity extends Activity implements SensorEventListener {
         h.postDelayed(this, 50);
     }};
 
-    /** Üstten görünüş: başlangıç altta, hat 1 solda. */
+    /** Üstten görünüş, kare kare: başlangıç altta, hat 1 solda. Her kare o bölümün ortalama değeriyle boyanır. */
     class MapView extends View {
         final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
         MapView(Context c) { super(c); }
         @Override protected void onDraw(Canvas c) {
             float w = getWidth(), ht = getHeight(), top = dp(22), bot = ht - dp(22);
-            float col = w / nLanes, half = col * 0.46f;
+            float col = w / nLanes, half = col * 0.47f;
             float range = Math.max(3f, noise * 4);
+            int cells = Math.max(4, Math.min(20, Math.round(length / 0.5f)));      // yaklaşık 50 cm'lik kareler
+            float ch = (bot - top) / cells;
             p.setTextAlign(Paint.Align.CENTER); p.setFakeBoldText(true); p.setTextSize(dp(14));
             for (int l = 0; l < nLanes; l++) {
                 float cx = col * (l + 0.5f);
-                p.setColor(0xFF2A241E); c.drawRect(cx - half, top, cx + half, bot, p);
+                float[] sum = new float[cells]; int[] n = new int[cells]; int here = -1;
                 if (data != null && l < lane)
-                    for (float[] q : data.pts[l]) paint(c, cx, half, top, bot, q[0] / length, q[1], range);
+                    for (float[] q : data.pts[l]) add(sum, n, q[0] / length, q[1]);
                 if (walking && l == lane && !vals.isEmpty()) {
-                    // süre belli olmadığı için canlı şerit, yürünen kısmı hat boyuna yayarak gösterir
-                    long last = Math.max(1, times.get(times.size() - 1)[0]);
+                    // yer süreden tahmin edilir: önceki hattın süresi, ilk hatta saniyede 25 cm
+                    float dur = lastDur > 0 ? lastDur : length / 0.25f * 1000f;
                     boolean back = zigzag && lane % 2 == 1;
                     for (int i = 0; i < vals.size(); i++) {
-                        float f = times.get(i)[0] / (float) last;
-                        paint(c, cx, half, top, bot, back ? 1 - f : f, vals.get(i), range);
+                        float f = Math.min(1f, times.get(i)[0] / dur);
+                        add(sum, n, back ? 1 - f : f, vals.get(i));
                     }
+                    float f = Math.min(1f, times.get(times.size() - 1)[0] / dur);
+                    here = Math.min(cells - 1, (int) ((back ? 1 - f : f) * cells));
                 }
-                p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(dp(2)); p.setColor(l == lane ? Ui.GOLD : 0xFF6E655A);
-                c.drawRect(cx - half, top, cx + half, bot, p); p.setStyle(Paint.Style.FILL);
+                for (int k = 0; k < cells; k++) {
+                    float y1 = bot - ch * k, y0 = y1 - ch;
+                    p.setStyle(Paint.Style.FILL);
+                    if (n[k] > 0) {
+                        float v = sum[k] / n[k];
+                        p.setColor(AnalysisPanel.vivid(Math.abs(v) < range / 2 ? Ui.GREEN : ScanData.color(v, range * 2)));
+                        p.setAlpha(camOn ? 150 : 255);
+                    } else p.setColor(camOn ? 0x22000000 : 0xFF2A241E);
+                    c.drawRect(cx - half, y0 + dp(1), cx + half, y1 - dp(1), p);
+                    p.setStyle(Paint.Style.STROKE);
+                    p.setStrokeWidth(dp(k == here ? 4 : 1.5f));
+                    p.setColor(k == here ? Color.WHITE : l == lane ? Ui.GOLD : 0x99FFFFFF);
+                    c.drawRect(cx - half, y0 + dp(1), cx + half, y1 - dp(1), p);
+                }
+                p.setStyle(Paint.Style.FILL); p.setShadowLayer(dp(3), 0, 0, Color.BLACK);
                 p.setColor(l == lane ? Ui.GOLD : Color.WHITE); c.drawText("Hat " + (l + 1), cx, ht - dp(4), p);
+                p.clearShadowLayer();
             }
-            p.setColor(0xFFAAAAAA); c.drawText(String.format(TR, "%.0f m", length), w / 2, dp(14), p);
+            p.setStyle(Paint.Style.FILL); p.setColor(0xFFDDDDDD); c.drawText(String.format(TR, "%.0f m", length), w / 2, dp(14), p);
             long now = SystemClock.elapsedRealtime();
             boolean done = refDoneAt > 0 && now - refDoneAt < 1800;
             if (refOn || done) Ui.calibRing(c, p, w / 2, ht / 2, Math.min(w, ht) * 0.34f, refOn ? Math.min(1f, (now - refT0) / 3000f) : 1f, base);
         }
-        void paint(Canvas c, float cx, float half, float top, float bot, float f, float v, float range) {
-            float y = bot - (bot - top) * f;
-            p.setColor(Math.abs(v) < range / 2 ? Ui.GREEN : ScanData.color(v, range * 2));
-            c.drawRect(cx - half, Math.max(top, y - dp(3)), cx + half, Math.min(bot, y + dp(3)), p);
+        void add(float[] sum, int[] n, float f, float v) {
+            int k = Math.max(0, Math.min(n.length - 1, (int) (f * n.length)));
+            sum[k] += v; n[k]++;
         }
     }
 
@@ -254,9 +323,9 @@ public class HatActivity extends Activity implements SensorEventListener {
         if (refOn) ref.add(smooth);
     }
     @Override public void onAccuracyChanged(Sensor s, int a) {}
-    @Override protected void onResume() { super.onResume(); if (mag != null) sm.registerListener(this, mag, SensorManager.SENSOR_DELAY_GAME); }
+    @Override protected void onResume() { super.onResume(); if (mag != null) sm.registerListener(this, mag, SensorManager.SENSOR_DELAY_GAME); openCam(); }
     @Override protected void onPause() {
-        super.onPause(); sm.unregisterListener(this);
+        super.onPause(); sm.unregisterListener(this); closeCam();
         if (walking) { walking = false; times.clear(); vals.clear(); }
     }
     @Override protected void onDestroy() { super.onDestroy(); h.removeCallbacksAndMessages(null); }
