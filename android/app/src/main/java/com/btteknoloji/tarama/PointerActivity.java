@@ -33,7 +33,14 @@ public class PointerActivity extends Activity implements SensorEventListener {
         mag = sm.getDefaultSensor(Sensor.TYPE_MAGNETIC_FIELD);
 
         LinearLayout root = new LinearLayout(this); root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(Ui.PANEL); root.setPadding(dp(16), dp(34), dp(16), dp(18));
+        root.setPadding(dp(16), dp(30), dp(16), dp(18));
+        // en üstte BT logosu
+        ImageView logo = new ImageView(this); logo.setImageResource(R.drawable.bt_logo);
+        android.graphics.drawable.GradientDrawable ring = new android.graphics.drawable.GradientDrawable();
+        ring.setShape(android.graphics.drawable.GradientDrawable.OVAL); ring.setColor(0xFF050810); logo.setBackground(ring);
+        logo.setClipToOutline(true); logo.setOutlineProvider(ViewOutlineProvider.BACKGROUND);
+        LinearLayout.LayoutParams lg = new LinearLayout.LayoutParams(dp(84), dp(84)); lg.gravity = Gravity.CENTER_HORIZONTAL; lg.bottomMargin = dp(8);
+        root.addView(logo, lg);
         FrameLayout top = new FrameLayout(this);
         Ui.RoundButton close = new Ui.RoundButton(this, Ui.RoundButton.CLOSE, 44);
         top.addView(close, new FrameLayout.LayoutParams(-2, -2, Gravity.START | Gravity.CENTER_VERTICAL));
@@ -59,7 +66,13 @@ public class PointerActivity extends Activity implements SensorEventListener {
         bSound = new Ui.RoundButton(this, Ui.RoundButton.SPEAKER, 44);
         top.addView(bSound, new FrameLayout.LayoutParams(-2, -2, Gravity.END | Gravity.CENTER_VERTICAL));
         ((FrameLayout.LayoutParams) bSound.getLayoutParams()).rightMargin = dp(54);
-        setContentView(root);
+        // arkada manzara; yazılar okunsun diye hafif karartılır
+        FrameLayout screen = new FrameLayout(this);
+        ImageView bg = new ImageView(this); bg.setImageResource(R.drawable.pointer_bg); bg.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        bg.setColorFilter(0x44000000, PorterDuff.Mode.SRC_ATOP);
+        screen.addView(bg, new FrameLayout.LayoutParams(-1, -1));
+        screen.addView(root, new FrameLayout.LayoutParams(-1, -1));
+        setContentView(screen);
 
         close.setOnClickListener(v -> finish());
         bStop.setOnClickListener(v -> finish());
