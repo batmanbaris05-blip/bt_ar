@@ -37,7 +37,7 @@ public class HatActivity extends Activity implements SensorEventListener {
     TextView status, go, refBtn, redoBtn, setBtn, dirBtn, heightBtn, pointerBtn, resultBtn;
     MapView map; AnalysisPanel panel;
     TextureView preview; TextView camBtn; android.hardware.Camera cam; boolean camOn;
-    VoiceCommands voice; TextView micBtn; boolean voiceWanted = true;
+    VoiceCommands voice; TextView micBtn, voiceInfo; boolean voiceWanted = true;
     long lastDur;                       // bir önceki hattın süresi: canlı kareler buna göre ilerler
 
     int dp(float v) { return Ui.dp(this, v); }
@@ -81,12 +81,16 @@ public class HatActivity extends Activity implements SensorEventListener {
         pointerBtn = small("Pointer modu"); camBtn = small("Kamera: kapalı");
         micBtn = small("Sesli komut: kapalı");
         root.addView(row(micBtn, camBtn, pointerBtn));
+        voiceInfo = Ui.text(this, "", 14, Ui.GOLD, false); voiceInfo.setGravity(android.view.Gravity.CENTER);
+        root.addView(voiceInfo);
         voice = new VoiceCommands(this, new VoiceCommands.Listener() {
             public void onHeard(String t) { onVoice(t); }
             public boolean isTalking() { return false; }
+            public void onStatus(String s) { voiceInfo.setText("🎤 " + s); }
         });
+        if (!micAllowed()) requestPermissions(new String[]{android.Manifest.permission.RECORD_AUDIO}, 8);
         micBtn.setOnClickListener(v -> {
-            if (voice.isOn()) { voiceWanted = false; voice.stop(); micBtn.setText("Sesli komut: kapalı"); return; }
+            if (voice.isOn()) { voiceWanted = false; voice.stop(); micBtn.setText("Sesli komut: kapalı"); voiceInfo.setText(""); return; }
             voiceWanted = true;
             if (micAllowed()) startVoice(); else requestPermissions(new String[]{android.Manifest.permission.RECORD_AUDIO}, 8);
         });

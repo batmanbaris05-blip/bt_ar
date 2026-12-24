@@ -16,10 +16,14 @@ import java.util.Locale;
 
 /** Sürekli dinleyen Türkçe sesli komut. Tüm çağrılar ana iş parçacığında. */
 public class VoiceCommands implements RecognitionListener {
-    public interface Listener { void onHeard(String text); boolean isTalking(); }
+    public interface Listener {
+        void onHeard(String text); boolean isTalking();
+        /** Tanıyıcının durumu ekranda gösterilsin (dinliyor / duydum / hata) */
+        default void onStatus(String s) {}
+    }
 
     final Context ctx; final Listener lis; final Handler h = new Handler(Looper.getMainLooper());
-    SpeechRecognizer sr; boolean on, onDevice, muted; long mutedUntil;
+    SpeechRecognizer sr; boolean on, onDevice, muted, deviceFailed; long mutedUntil;
     AudioManager am;
 
     public VoiceCommands(Context c, Listener l) { ctx = c; lis = l; }
@@ -32,7 +36,10 @@ public class VoiceCommands implements RecognitionListener {
         on = true;
         am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
         muteSystem(true);   // tanıma başlarken çıkan "tık" sesleri sistem/bildirim kanalından gelir
-        if (sr == null) create(Build.VERSION.SDK_INT >= 33 && SpeechRecognizer.isOnDeviceRecognitionAvailable(ctx));
+        // önce normal tanıyıcı (Türkçe'de en güveniliri); internet yoksa cihaz içine geçilir
+        deviceFailed = false;
+        if (sr == null) create(false);
+        lis.onStatus("Ses tanıma başlıyor…");
         listen();
     }
     /** Cihaz içi tanıyıcı (sessiz, internetsiz) varsa onu kullan */
@@ -67,7 +74,6 @@ public class VoiceCommands implements RecognitionListener {
         i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
         i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "tr-TR");
         i.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3);
-        i.putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true);
         i.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1500);
         // bazı telefonlar başlama sesini müzik kanalından çalar: başlarken kısa süre kıs (uygulama konuşmuyorsa)
         if (!onDevice && !lis.isTalking()) muteMusic(true);
@@ -83,6 +89,7 @@ public class VoiceCommands implements RecognitionListener {
         if (r != null && !r.isEmpty() && !muted) {
             StringBuilder all = new StringBuilder();
             for (String s : r) all.append(s.toLowerCase(new Locale("tr", "TR"))).append(" | ");
+            lis.onStatus("Duydum: " + r.get(0));
             lis.onHeard(all.toString());
         }
         again(250);
@@ -90,10 +97,20 @@ public class VoiceCommands implements RecognitionListener {
     @Override public void onError(int e) {
         muteMusic(false);
         // cihaz içi Türkçe yoksa normal tanıyıcıya geç
-        if (onDevice && (e == 12 || e == 13 || e == SpeechRecognizer.ERROR_CLIENT)) { create(false); again(500); return; }
+        if (onDevice && (e == 12 || e == 13 || e == SpeechRecognizer.ERROR_CLIENT)) { deviceFailed = true; create(false); again(500); return; }
+        boolean network = e == SpeechRecognizer.ERROR_NETWORK || e == SpeechRecognizer.ERROR_NETWORK_TIMEOUT || e == SpeechRecognizer.ERROR_SERVER;
+        if (network && !onDevice && !deviceFailed && Build.VERSION.SDK_INT >= 33 && SpeechRecognizer.isOnDeviceRecognitionAvailable(ctx)) {
+            create(true); again(500); return;
+        }
+        // "bir şey duyulmadı" olağan; gerçek hatalar ekrana yazılır
+        if (e != SpeechRecognizer.ERROR_NO_MATCH && e != SpeechRecognizer.ERROR_SPEECH_TIMEOUT)
+            lis.onStatus(network ? "Ses tanıma internet istiyor (hata " + e + ")"
+                    : e == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS ? "Google uygulamasının mikrofon izni kapalı (hata 9)"
+                    : e == SpeechRecognizer.ERROR_AUDIO ? "Mikrofon başka yerde kullanılıyor (hata 3)"
+                    : "Ses tanıma hatası " + e);
         again(e == SpeechRecognizer.ERROR_RECOGNIZER_BUSY || e == SpeechRecognizer.ERROR_CLIENT ? 1200 : 300);
     }
-    @Override public void onReadyForSpeech(Bundle b) { h.postDelayed(() -> muteMusic(false), 150); }
+    @Override public void onReadyForSpeech(Bundle b) { lis.onStatus("Dinliyorum, konuş"); h.postDelayed(() -> muteMusic(false), 150); }
     @Override public void onBeginningOfSpeech() {}
     @Override public void onRmsChanged(float v) {}
     @Override public void onBufferReceived(byte[] b) {}

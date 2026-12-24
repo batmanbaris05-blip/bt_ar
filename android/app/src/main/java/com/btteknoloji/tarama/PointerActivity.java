@@ -21,7 +21,7 @@ public class PointerActivity extends Activity implements SensorEventListener {
     float shown = 0, peak = 0;
     boolean sound = true, collecting, running; long refT0, lastBeep, refDoneAt; int refStep;
     final java.util.ArrayList<Float> ref = new java.util.ArrayList<>();
-    Gauge gauge; TextView hint; Ui.RoundButton bRef, bRun, bSound, bMic; TextView runLbl; VoiceCommands voice; boolean voiceWanted = true;
+    Gauge gauge; TextView hint; Ui.RoundButton bRef, bRun, bSound, bMic; TextView runLbl; VoiceCommands voice; TextView voiceInfo; boolean voiceWanted = true;
     Handler h = new Handler(Looper.getMainLooper());
 
     int dp(float v) { return Ui.dp(this, v); }
@@ -53,6 +53,8 @@ public class PointerActivity extends Activity implements SensorEventListener {
         root.addView(gauge, new LinearLayout.LayoutParams(-1, 0, 1f));
         hint = Ui.text(this, "", 16, Color.WHITE, true); hint.setGravity(Gravity.CENTER); hint.setLines(2);
         root.addView(hint);
+        voiceInfo = Ui.text(this, "", 14, Color.WHITE, false); voiceInfo.setGravity(Gravity.CENTER);
+        root.addView(voiceInfo);
 
         LinearLayout bar = new LinearLayout(this); bar.setPadding(0, dp(12), 0, 0);
         bRef = new Ui.RoundButton(this, Ui.RoundButton.TARGET, 64);
@@ -86,15 +88,18 @@ public class PointerActivity extends Activity implements SensorEventListener {
         voice = new VoiceCommands(this, new VoiceCommands.Listener() {
             public void onHeard(String t) { onVoice(t); }
             public boolean isTalking() { return false; }
+            public void onStatus(String s) { voiceInfo.setText("🎤 " + s); }
         });
         bMic.setOnClickListener(v -> {
-            if (voice.isOn()) { voiceWanted = false; voice.stop(); bMic.setOff(true); return; }
+            if (voice.isOn()) { voiceWanted = false; voice.stop(); bMic.setOff(true); voiceInfo.setText(""); return; }
             voiceWanted = true;
             if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED)
                 requestPermissions(new String[]{android.Manifest.permission.RECORD_AUDIO}, 2);
             else startVoice();
         });
         h.post(tick);
+        if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED)
+            requestPermissions(new String[]{android.Manifest.permission.RECORD_AUDIO}, 2);
     }
 
     void startVoice() {
