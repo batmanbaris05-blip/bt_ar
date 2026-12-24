@@ -106,7 +106,13 @@ public class PointerActivity extends Activity implements SensorEventListener {
     }
     void onVoice(String t) {
         String c = null;
-        if (ArActivity.word(t, "referans", "sıfırla", "sifirla", "kalibr", "toprak", "reset")) { c = "Referans"; startRef(); }
+        if (ArActivity.word(t, "bitir", "kapat")) { finish(); return; }
+        if (ArActivity.word(t, "başla", "basla", "start")) {
+            if (!running) { running = true; peak = 0; if (Float.isNaN(base)) startRef(); }
+            Toast.makeText(this, "🎤 Başlat", Toast.LENGTH_SHORT).show(); return;
+        }
+        if (ArActivity.word(t, "dur")) { running = false; Toast.makeText(this, "🎤 Dur", Toast.LENGTH_SHORT).show(); return; }
+        if (ArActivity.word(t, "referans", "sıfırla", "sifirla", "kalibr", "toprak", "zemin", "reset")) { c = "Referans"; startRef(); }
         else if (ArActivity.word(t, "yüksek", "yuksek", "tepe")) { c = "En yüksek sıfırlandı"; peak = 0; }
         else if (ArActivity.word(t, "sessiz")) { c = "Sessiz"; sound = false; bSound.setOff(true); }
         else if (ArActivity.word(t, "ses") && ArActivity.word(t, "aç", "ac")) { c = "Ses açık"; sound = true; bSound.setOff(false); }

@@ -37,6 +37,7 @@ public class HatActivity extends Activity implements SensorEventListener {
     TextView status, go, refBtn, redoBtn, setBtn, dirBtn, heightBtn, pointerBtn, resultBtn;
     MapView map; AnalysisPanel panel;
     TextureView preview; TextView camBtn; android.hardware.Camera cam; boolean camOn;
+    VoiceCommands voice; TextView micBtn; boolean voiceWanted = true;
     long lastDur;                       // bir önceki hattın süresi: canlı kareler buna göre ilerler
 
     int dp(float v) { return Ui.dp(this, v); }
@@ -78,7 +79,17 @@ public class HatActivity extends Activity implements SensorEventListener {
         dirBtn = small("Yürüyüş: tek yön"); resultBtn = small("Analiz"); heightBtn = small("Yükseklik: 20 cm");
         root.addView(row(dirBtn, heightBtn, resultBtn));
         pointerBtn = small("Pointer modu"); camBtn = small("Kamera: kapalı");
-        root.addView(row(camBtn, pointerBtn));
+        micBtn = small("Sesli komut: kapalı");
+        root.addView(row(micBtn, camBtn, pointerBtn));
+        voice = new VoiceCommands(this, new VoiceCommands.Listener() {
+            public void onHeard(String t) { onVoice(t); }
+            public boolean isTalking() { return false; }
+        });
+        micBtn.setOnClickListener(v -> {
+            if (voice.isOn()) { voiceWanted = false; voice.stop(); micBtn.setText("Sesli komut: kapalı"); return; }
+            voiceWanted = true;
+            if (micAllowed()) startVoice(); else requestPermissions(new String[]{android.Manifest.permission.RECORD_AUDIO}, 8);
+        });
         camBtn.setOnClickListener(v -> {
             if (camOn) { setCam(false); return; }
             if (checkSelfPermission(android.Manifest.permission.CAMERA) != android.content.pm.PackageManager.PERMISSION_GRANTED)
@@ -120,6 +131,26 @@ public class HatActivity extends Activity implements SensorEventListener {
         h.post(this::settings);
     }
 
+    // ---- sesli komut: "kalibrasyon", "başla", "bitir", "sil"
+    boolean micAllowed() { return checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED; }
+    void startVoice() {
+        if (!VoiceCommands.available(this)) { toast("Bu telefonda ses tanıma yok"); return; }
+        voice.start(); micBtn.setText("Sesli komut: açık");
+    }
+    void onVoice(String t) {
+        if (panel.getVisibility() == View.VISIBLE) return;
+        String c = null;
+        if (ArActivity.word(t, "kalibr", "referans", "sıfırla", "sifirla", "zemin", "toprak")) { c = "Kalibrasyon"; startRef(); }
+        else if (ArActivity.word(t, "bitir", "bitti")) { if (walking) { c = "Bitir"; endLane(); } }
+        else if (ArActivity.word(t, "başla", "basla", "start")) { if (!walking) { c = "Başla"; startLane(); } }
+        else if (ArActivity.word(t, "sil", "iptal")) { c = "Sil"; undo(); }
+        else if (ArActivity.word(t, "analiz", "sonuç", "sonuc")) { c = "Analiz"; showResult(); }
+        else if (ArActivity.word(t, "kamera")) { c = "Kamera"; camBtn.performClick(); }
+        else if (ArActivity.word(t, "pointer", "poınter", "pointır")) { c = "Pointer"; pointerBtn.performClick(); }
+        else if (ArActivity.word(t, "ayar")) { c = "Ayar"; settings(); }
+        if (c != null) toast("🎤 " + c);
+    }
+
     // ---- arka kamera görüntüsü (yalnız arka plan; kareler ekrana sabittir)
     void setCam(boolean on) {
         camOn = on; camBtn.setText(on ? "Kamera: açık" : "Kamera: kapalı");
@@ -151,7 +182,8 @@ public class HatActivity extends Activity implements SensorEventListener {
         preview.setTransform(m);
     }
     @Override public void onRequestPermissionsResult(int rc, String[] perms, int[] res) {
-        if (rc == 7 && res.length > 0 && res[0] == android.content.pm.PackageManager.PERMISSION_GRANTED) setCam(true);
+        if (res.length == 0 || res[0] != android.content.pm.PackageManager.PERMISSION_GRANTED) return;
+        if (rc == 7) setCam(true); else if (rc == 8) startVoice();
     }
 
     TextView small(String s) {
@@ -323,9 +355,9 @@ public class HatActivity extends Activity implements SensorEventListener {
         if (refOn) ref.add(smooth);
     }
     @Override public void onAccuracyChanged(Sensor s, int a) {}
-    @Override protected void onResume() { super.onResume(); if (mag != null) sm.registerListener(this, mag, SensorManager.SENSOR_DELAY_GAME); openCam(); }
+    @Override protected void onResume() { super.onResume(); if (mag != null) sm.registerListener(this, mag, SensorManager.SENSOR_DELAY_GAME); openCam(); if (voiceWanted && micAllowed()) startVoice(); }
     @Override protected void onPause() {
-        super.onPause(); sm.unregisterListener(this); closeCam();
+        super.onPause(); sm.unregisterListener(this); closeCam(); voice.stop();
         if (walking) { walking = false; times.clear(); vals.clear(); }
     }
     @Override protected void onDestroy() { super.onDestroy(); h.removeCallbacksAndMessages(null); }
