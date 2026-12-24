@@ -22,6 +22,7 @@ import java.util.*;
 public class HatActivity extends Activity implements SensorEventListener {
     static final Locale TR = new Locale("tr", "TR");
     int nLanes = 4; float spacing = 0.5f, length = 5f; boolean guide = true, beep = true, zigzag = false;
+    float height = 0.2f;          // telefonun yerden yüksekliği (derinlik tahmini için)
 
     SensorManager sm; Sensor mag;
     final MagFilter filt = new MagFilter(15, 0.12f);
@@ -33,7 +34,7 @@ public class HatActivity extends Activity implements SensorEventListener {
     int lane = 0; ScanData data;
 
     final Handler h = new Handler(Looper.getMainLooper());
-    TextView status, go, refBtn, redoBtn, setBtn, dirBtn, resultBtn;
+    TextView status, go, refBtn, redoBtn, setBtn, dirBtn, heightBtn, resultBtn;
     MapView map; AnalysisPanel panel;
 
     int dp(float v) { return Ui.dp(this, v); }
@@ -62,8 +63,8 @@ public class HatActivity extends Activity implements SensorEventListener {
 
         refBtn = small("Zemin sıfırla"); redoBtn = small("Son hattı sil"); setBtn = small("Ayar");
         root.addView(row(refBtn, redoBtn, setBtn));
-        dirBtn = small("Yürüyüş: tek yön"); resultBtn = small("Analiz");
-        root.addView(row(dirBtn, resultBtn));
+        dirBtn = small("Yürüyüş: tek yön"); resultBtn = small("Analiz"); heightBtn = small("Yükseklik: 20 cm");
+        root.addView(row(dirBtn, heightBtn, resultBtn));
         frame.addView(root, new FrameLayout.LayoutParams(-1, -1));
 
         panel = new AnalysisPanel(this, new AnalysisPanel.Listener() {
@@ -85,6 +86,12 @@ public class HatActivity extends Activity implements SensorEventListener {
             zigzag = !zigzag; dirBtn.setText(zigzag ? "Yürüyüş: zikzak" : "Yürüyüş: tek yön");
         });
         resultBtn.setOnClickListener(v -> showResult());
+        heightBtn.setOnClickListener(v -> {
+            if (data != null) { toast("Tarama başladı, yükseklik değişmez"); return; }
+            int cm = Math.round(height * 100);
+            cm = cm >= 50 ? 10 : cm >= 30 ? 50 : cm + 10;
+            height = cm / 100f; heightBtn.setText("Yükseklik: " + cm + " cm");
+        });
         h.post(tick);
         h.post(this::settings);
     }
@@ -133,7 +140,7 @@ public class HatActivity extends Activity implements SensorEventListener {
         boolean back = zigzag && lane % 2 == 1;
         for (int i = 0; i < vals.size(); i++) {
             float s = length * Math.min(1f, times.get(i)[0] / (float) dur);
-            data.add(lane, back ? length - s : s, vals.get(i), lane * spacing, 0.8f);
+            data.add(lane, back ? length - s : s, vals.get(i), lane * spacing, height);
         }
         data.done[lane] = true; lane++;
         times.clear(); vals.clear();
@@ -149,7 +156,7 @@ public class HatActivity extends Activity implements SensorEventListener {
         ScanData old = data;
         data = lane == 0 ? null : new ScanData(nLanes, spacing, length, 1);
         for (int l = 0; l < lane; l++) {
-            for (float[] p : old.pts[l]) data.add(l, p[0], p[1], p[2], 0.8f);
+            for (float[] p : old.pts[l]) data.add(l, p[0], p[1], p[2], height);
             data.done[l] = true;
         }
         toast("Hat " + (lane + 1) + " silindi");
@@ -199,7 +206,7 @@ public class HatActivity extends Activity implements SensorEventListener {
         MapView(Context c) { super(c); }
         @Override protected void onDraw(Canvas c) {
             float w = getWidth(), ht = getHeight(), top = dp(22), bot = ht - dp(22);
-            float col = w / nLanes, half = Math.min(col * 0.36f, dp(34));
+            float col = w / nLanes, half = col * 0.46f;
             float range = Math.max(3f, noise * 4);
             p.setTextAlign(Paint.Align.CENTER); p.setFakeBoldText(true); p.setTextSize(dp(14));
             for (int l = 0; l < nLanes; l++) {
