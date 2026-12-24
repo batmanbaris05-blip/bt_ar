@@ -13,7 +13,7 @@ import java.util.Locale;
 /** Pointer: yaklaştıkça eksi/artı değer gösteren yuvarlak gösterge (yeşil = normal, mavi = eksi, kırmızı = artı). */
 public class PointerActivity extends Activity implements SensorEventListener {
     static final Locale TR = new Locale("tr", "TR");
-    static final float RANGE = 20f;
+    static final float RANGE = 10f;          // kadranın iki ucu: ∓10 µT
     SensorManager sm; Sensor mag;
     volatile float smooth, base = Float.NaN, noise = 0; volatile boolean has; volatile long lastRead;
     final MagFilter filt = new MagFilter(15, 0.12f);
@@ -140,7 +140,9 @@ public class PointerActivity extends Activity implements SensorEventListener {
         // ses: sapma büyüdükçe hızlanan ve incelen bip
         float a = Math.abs(shown);
         if (sound && gauge.ready && !collecting && a > thr && now - lastBeep > Math.max(80, 650 - a * 30)) {
-            lastBeep = now; Beeper.tone(500 + Math.min(a, RANGE) * 60, 45);
+            lastBeep = now;
+            if (shown > 0) Beeper.tone(1100 + Math.min(a, RANGE) * 110, 45);      // artı (kırmızı): ince, kısa
+            else Beeper.tone(260 + Math.min(a, RANGE) * 18, 110);                 // eksi (mavi): kalın, uzun
         }
         h.postDelayed(this, 50);
     }};
@@ -172,46 +174,67 @@ public class PointerActivity extends Activity implements SensorEventListener {
     @Override protected void onPause() { super.onPause(); sm.unregisterListener(this); voice.stop(); }
     @Override protected void onDestroy() { super.onDestroy(); h.removeCallbacksAndMessages(null); }
 
-    /** Yuvarlak gösterge */
+    /** İbreli kadran: sıfır tam ortada (saat 12), sol eksi (mavi), sağ artı (kırmızı) */
     static class Gauge extends View {
+        static final float HALF = 120f;                     // ortadan her iki yana derece
+        static final int BLUE = 0xFF1E7BFF, RED = 0xFFFF3B30;
         boolean ok, ready; float value, total, peak, progress = -1, noise;
         final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
         final RectF rf = new RectF();
         Gauge(Context c) { super(c); }
+
+        static float angle(float v) { return -90 + Math.max(-1, Math.min(1, v / RANGE)) * HALF; }
+
         @Override protected void onDraw(Canvas c) {
             float dn = getResources().getDisplayMetrics().density;
-            float cx = getWidth() / 2f, cy = getHeight() / 2f, R = Math.min(getWidth(), getHeight()) * 0.42f;
-            float ringW = R * 0.2f;
-            // dış halka
-            p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(ringW); p.setColor(0x33EDEDF5);
-            c.drawCircle(cx, cy, R, p);
-            int col = !ready ? 0xFF888888 : Math.abs(value) < Math.max(1.5f, noise * 3) ? Ui.GREEN : ScanData.color(value, RANGE);
+            float cx = getWidth() / 2f, cy = getHeight() * 0.48f, R = Math.min(getWidth() * 0.43f, getHeight() * 0.38f);
+            float ringW = R * 0.17f;
             rf.set(cx - R, cy - R, cx + R, cy + R);
-            if (progress >= 0) {
-                p.setColor(0xFFFF9A3C); c.drawArc(rf, -90, 360 * progress, false, p);
-            } else if (ready) {
-                float sweep = Math.max(-1, Math.min(1, value / RANGE)) * 360;
-                p.setColor(col); p.setStrokeCap(Paint.Cap.ROUND); c.drawArc(rf, -90, sweep, false, p); p.setStrokeCap(Paint.Cap.BUTT);
-                // en yüksek işareti
-                float pa = (float) Math.toRadians(-90 + Math.max(-1, Math.min(1, peak / RANGE)) * 360);
-                p.setStrokeWidth(3 * dn); p.setColor(Color.WHITE);
-                c.drawLine(cx + (R - ringW / 2) * (float) Math.cos(pa), cy + (R - ringW / 2) * (float) Math.sin(pa),
-                        cx + (R + ringW / 2) * (float) Math.cos(pa), cy + (R + ringW / 2) * (float) Math.sin(pa), p);
+            // renkli yay
+            p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(ringW);
+            p.setColor(BLUE); c.drawArc(rf, -90 - HALF, HALF - 8, false, p);
+            p.setColor(Ui.GREEN); c.drawArc(rf, -98, 16, false, p);
+            p.setColor(RED); c.drawArc(rf, -82, HALF - 8, false, p);
+            // çizgiler ve sayılar
+            p.setTextAlign(Paint.Align.CENTER); p.setFakeBoldText(true);
+            for (int k = -10; k <= 10; k++) {
+                float v = k * RANGE / 10, a = (float) Math.toRadians(angle(v)), ca = (float) Math.cos(a), sa = (float) Math.sin(a);
+                boolean big = k % 5 == 0;
+                float r1 = R - ringW / 2 - 3 * dn, r2 = r1 - (big ? 14 : 7) * dn;
+                p.setStyle(Paint.Style.STROKE); p.setStrokeWidth((big ? 2.5f : 1.2f) * dn); p.setColor(Color.WHITE);
+                c.drawLine(cx + r1 * ca, cy + r1 * sa, cx + r2 * ca, cy + r2 * sa, p);
+                if (big) {
+                    p.setStyle(Paint.Style.FILL); p.setTextSize(13 * dn);
+                    c.drawText(k == 0 ? "0" : String.format(TR, "%+.0f", v), cx + (r2 - 14 * dn) * ca, cy + (r2 - 14 * dn) * sa + 5 * dn, p);
+                }
             }
-            // iç daire
-            float r = R * 0.62f;
-            p.setStyle(Paint.Style.FILL); p.setColor(0xFF0D0B09); c.drawCircle(cx, cy, r, p);
-            p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(6 * dn); p.setColor(col); c.drawCircle(cx, cy, r, p);
-            p.setStyle(Paint.Style.FILL); p.setTextAlign(Paint.Align.CENTER); p.setFakeBoldText(true);
-            p.setColor(ready ? col : Color.WHITE);
-            String big = !ok ? "--" : ready ? String.format(TR, "%+.1f", value).replace('-', '−') : String.format(TR, "%.1f", total);
-            p.setTextSize(r * 0.5f); c.drawText(big, cx, cy + r * 0.12f, p);
-            p.setTextSize(r * 0.2f); c.drawText("µT", cx, cy + r * 0.42f, p);
-            p.setFakeBoldText(false); p.setColor(0xFFCCCCCC); p.setTextSize(r * 0.13f);
-            c.drawText(ready ? String.format(TR, "en yüksek %+.1f", peak) : "toplam alan", cx, cy + r * 0.66f, p);
-            // alt açıklama
-            p.setTextSize(13 * dn); p.setColor(0xFFAAAAAA);
-            c.drawText("yeşil = normal   ·   mavi = eksi   ·   kırmızı = artı", cx, cy + R + ringW + 22 * dn, p);
+            if (progress >= 0) {                             // zemin ölçülürken ilerleme
+                p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(6 * dn); p.setColor(0xFFFF9A3C);
+                float r = R + ringW; rf.set(cx - r, cy - r, cx + r, cy + r);
+                c.drawArc(rf, -90, 360 * progress, false, p);
+            } else if (ready) {                              // en yüksek işareti
+                float a = (float) Math.toRadians(angle(peak));
+                p.setStyle(Paint.Style.FILL); p.setColor(Ui.GOLD);
+                c.drawCircle(cx + (R + ringW * 0.8f) * (float) Math.cos(a), cy + (R + ringW * 0.8f) * (float) Math.sin(a), 6 * dn, p);
+            }
+            // ibre
+            int col = !ready ? 0xFF888888 : Math.abs(value) < Math.max(0.8f, noise * 3) ? Ui.GREEN : value < 0 ? BLUE : RED;
+            float a = (float) Math.toRadians(angle(ready && ok ? value : 0)), ca = (float) Math.cos(a), sa = (float) Math.sin(a);
+            Path needle = new Path();
+            needle.moveTo(cx + R * 0.92f * ca, cy + R * 0.92f * sa);
+            needle.lineTo(cx - 9 * dn * sa, cy + 9 * dn * ca);
+            needle.lineTo(cx + 9 * dn * sa, cy - 9 * dn * ca);
+            needle.close();
+            p.setStyle(Paint.Style.FILL); p.setColor(col); c.drawPath(needle, p);
+            p.setColor(Color.WHITE); c.drawCircle(cx, cy, 13 * dn, p);
+            p.setColor(col); c.drawCircle(cx, cy, 8 * dn, p);
+            // değer
+            p.setColor(ready ? col : Color.WHITE); p.setTextSize(R * 0.3f);
+            String big = !ok ? "--" : ready ? String.format(TR, "%+.1f µT", value).replace('-', '−') : String.format(TR, "%.1f µT", total);
+            c.drawText(big, cx, cy + R * 0.72f, p);
+            p.setFakeBoldText(false); p.setColor(0xFFCCCCCC); p.setTextSize(13 * dn);
+            c.drawText(ready ? String.format(TR, "en yüksek %+.1f", peak) : "toplam alan", cx, cy + R * 0.72f + 22 * dn, p);
+            c.drawText("mavi = eksi (kalın ses)   ·   kırmızı = artı (ince ses)", cx, cy + R * 0.72f + 46 * dn, p);
         }
     }
 }

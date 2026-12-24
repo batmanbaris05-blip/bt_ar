@@ -23,7 +23,7 @@ public class AnalysisPanel extends FrameLayout {
     TextView info, peakTxt, shapeTxt, laneSel, measured;
     TextView[] tabs = new TextView[4];
     ImageView snapImg; FrameLayout snapBox;
-    Map2DView map2d; Map3DView map3d; DepthView depth; ProfileView profile;
+    Map2DView map2d; Map3DView map3d; ProfileView profile;
     LinearLayout row3d, rowShape;
     TextView v3d, vGain, vShape;
 
@@ -75,11 +75,10 @@ public class AnalysisPanel extends FrameLayout {
         LayoutParams cbl = new LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL); cbl.bottomMargin = dp(12);
         snapBox.addView(camBtn, cbl);
         camBtn.setOnClickListener(x -> lis.onShowCamera());
-        map2d = new Map2DView(c); map3d = new Map3DView(c); depth = new DepthView(c);
+        map2d = new Map2DView(c); map3d = new Map3DView(c); 
         content.addView(snapBox, new LayoutParams(-1, -1));
         content.addView(map2d, new LayoutParams(-1, -1));
         content.addView(map3d, new LayoutParams(-1, -1));
-        content.addView(depth, new LayoutParams(-1, -1));
 
         // kaydırıcılar
         v3d = Ui.text(c, "", 16, Color.WHITE, true); vGain = Ui.text(c, "", 16, Color.WHITE, true); vShape = Ui.text(c, "", 16, Color.WHITE, true);
@@ -165,8 +164,7 @@ public class AnalysisPanel extends FrameLayout {
         }
         snapBox.setVisibility(t == 0 ? VISIBLE : GONE);
         map2d.setVisibility(t == 1 ? VISIBLE : GONE);
-        map3d.setVisibility(t == 2 ? VISIBLE : GONE);
-        depth.setVisibility(t == 3 ? VISIBLE : GONE);
+        map3d.setVisibility(t == 2 || t == 3 ? VISIBLE : GONE);
         row3d.setVisibility(t == 2 ? VISIBLE : GONE);
         rowA.setVisibility(t == 1 || t == 2 ? VISIBLE : GONE); rowB.setVisibility(t == 1 || t == 2 ? VISIBLE : GONE);
         rowH.setVisibility(t == 2 ? VISIBLE : GONE);
@@ -186,7 +184,7 @@ public class AnalysisPanel extends FrameLayout {
         peakTxt.setText(f("En güçlü %s sinyal · %+.1f µT", pk < 0 ? "mavi" : "kırmızı", pk));
         laneSel.setText("Hat " + (selLane + 1) + " ▾");
         measured.setText(f("Ölçülen · %+.1f µT / %+.1f µT", d.vmin, d.vmax));
-        map2d.cache = null; map2d.invalidate(); map3d.invalidate(); depth.invalidate(); profile.invalidate();
+        map2d.cache = null; map2d.invalidate(); map3d.invalidate(); profile.invalidate();
         map2d.computeShape();
         shapeTxt.setText(shape <= 0 ? "" : (map2d.shapeArea < 0.0001f ? "Şekil boş" :
                 f("Şekil alanı ≈ %.2f m²", map2d.shapeArea) + (map2d.edge ? "\nŞekil ölçüm kenarına ulaşıyor" : "")));
@@ -198,16 +196,40 @@ public class AnalysisPanel extends FrameLayout {
         return v * Math.signum(pk) >= thr && Math.abs(v) > 0.01f;
     }
 
-    /** En güçlü anomali için kaba derinlik: {en az, en çok (m), yarı-genişlik sol, sağ (m)}; hesaplanamazsa null */
-    float[] depthEstimate() {
-        float[] g = d.grid[d.peakLane]; int r0 = d.peakRow; float P = g[r0], half = P / 2, sg = Math.signum(P);
-        if (Math.abs(P) < Math.max(2.5f, d.noise * 4)) return null;
+    /** Bir noktadaki anomali için kaba derinlik: {en az, en çok} metre; sinyal zayıf ya da kenardaysa null */
+    float[] depthAt(int lane, int r0) {
+        float[] g = d.grid[lane]; float P = g[r0], half = P / 2, sg = Math.signum(P);
         float xl = -1, xr = -1;
         for (int r = r0; r > 0; r--) if ((g[r - 1] - half) * sg <= 0) { float t = (g[r] - half) / (g[r] - g[r - 1]); xl = (r - t) * ScanData.BIN; break; }
         for (int r = r0; r < g.length - 1; r++) if ((g[r + 1] - half) * sg <= 0) { float t = (g[r] - half) / (g[r] - g[r + 1]); xr = (r + t) * ScanData.BIN; break; }
         if (xl < 0 || xr < 0) return null;
         float x2 = (xr - xl) / 2, h = d.phoneHeight();
-        return new float[]{Math.max(0, 1.3f * x2 - h), Math.max(0, 2.0f * x2 - h), xl, xr};
+        return new float[]{Math.max(0, 1.3f * x2 - h), Math.max(0, 2.0f * x2 - h)};
+    }
+
+    /** En güçlü en fazla 4 ayrı anomali: {hat, satır, değer, en az, en çok} (derinlik bilinmiyorsa son ikisi -1) */
+    java.util.List<float[]> anomalies() {
+        float min = Math.max(2.5f, d.noise * 4);
+        java.util.List<float[]> all = new java.util.ArrayList<>(), out = new java.util.ArrayList<>();
+        for (int l = 0; l < d.nLanes; l++) {
+            if (!d.hasLane(l)) continue;
+            float[] g = d.grid[l];
+            for (int r = 1; r < g.length - 1; r++) {
+                float v = g[r], a = Math.abs(v), sg = Math.signum(v);
+                if (a >= min && a >= g[r - 1] * sg && a > g[r + 1] * sg) all.add(new float[]{l, r, v, -1, -1});
+            }
+        }
+        java.util.Collections.sort(all, (a, b) -> Float.compare(Math.abs(b[2]), Math.abs(a[2])));
+        for (float[] q : all) {
+            boolean same = false;          // aynı cismin komşu hattaki ya da yakındaki tepesi
+            for (float[] o : out) if (o[2] * q[2] > 0 && Math.abs(o[0] - q[0]) <= 1 && Math.abs(o[1] - q[1]) * ScanData.BIN < 0.6f) same = true;
+            if (same) continue;
+            float[] z = depthAt((int) q[0], (int) q[1]);
+            if (z != null) { q[3] = z[0]; q[4] = z[1]; }
+            out.add(q);
+            if (out.size() == 4) break;
+        }
+        return out;
     }
 
     /** Rengi canlandırır: tam doygunluk ve parlaklık */
@@ -310,8 +332,10 @@ public class AnalysisPanel extends FrameLayout {
 
         @Override protected void onDraw(Canvas c) {
             if (d == null) return;
-            float[] est = depthEstimate();
-            boolean ug = under;
+            java.util.List<float[]> found = anomalies();
+            boolean flat = tab == 3, ug = flat || under;      // Derinlik Analizi: düz ısı haritası + derinlikler
+            float deepest = 0;
+            for (float[] q : found) deepest = Math.max(deepest, q[4]);
             int per = Math.max(4, Math.min(12, 64 / d.nLanes)), C = d.nLanes * per, Rr = Math.min(Math.max(d.rows, 100), 130);
             float L = d.length, W = Math.max(d.width(), L * 0.75f), R = d.range(gain), M = Math.max(W, L);   // ince alan 3D'de genişletilir
             float[][] v = new float[C][Rr], X = new float[C][Rr], Y = new float[C][Rr], Z = new float[C][Rr];
@@ -321,10 +345,10 @@ public class AnalysisPanel extends FrameLayout {
                 float val = d.at((i + .5f) / C * d.nLanes - .5f, j / (float) (Rr - 1) * (d.rows - 1));
                 v[i][j] = val;
                 float x = (i + .5f) / C * W - W / 2, y = j / (float) (Rr - 1) * L - L / 2;
-                float z = Math.max(-1.5f, Math.min(1.5f, val / R)) * h3d * M * 0.35f;
+                float z = flat ? 0 : Math.max(-1.5f, Math.min(1.5f, val / R)) * h3d * M * 0.35f;
                 float cyy = ug ? getHeight() * 0.36f : cy;
                 float along = j / (float) (Rr - 1);
-                if (selH != 0 && along >= selA && along <= selB)    // sinyal gücüne göre yükselt / derinleştir
+                if (!flat && selH != 0 && along >= selA && along <= selB)    // sinyal gücüne göre yükselt / derinleştir
                     z += selH * Math.min(1.5f, Math.abs(val) / R) * M * 0.3f;
                 float x1 = x * ca - y * sa, y1 = x * sa + y * ca;
                 X[i][j] = cx + x1 * sc; Y[i][j] = cyy - (y1 * cb + z * sb) * sc; Z[i][j] = y1 * sb - z * cb;
@@ -339,9 +363,8 @@ public class AnalysisPanel extends FrameLayout {
             c.drawColor(0xFF000000);
             // yer altı kutusu ve tahmini kaynak (yüzeyden önce çizilir, yüzey yarı saydam)
             float zs = 0, deep = 0;
-            float[] mid = null;
             if (ug) {
-                deep = Math.max(0.5f, est == null ? 0.5f : (float) Math.ceil(est[1] * 12) / 10f);
+                deep = Math.max(0.5f, (float) Math.ceil(deepest * 12) / 10f);
                 zs = M * 0.55f / deep;
                 lp.setStyle(Paint.Style.STROKE); lp.setStrokeWidth(dp(1)); lp.setColor(0x99A08060);
                 float[][] corner = {{-W / 2, -L / 2}, {W / 2, -L / 2}, {W / 2, L / 2}, {-W / 2, L / 2}};
@@ -359,11 +382,6 @@ public class AnalysisPanel extends FrameLayout {
                     }
                     float[] t = proj(corner[0][0], corner[0][1], z, sc);
                     lp.setStyle(Paint.Style.FILL); lp.setColor(0xFFBBBBBB); c.drawText(Math.round(deep * step / 4f * 100) + " cm", t[0] + dp(3), t[1], lp);
-                }
-                if (est != null) {
-                    float x = (d.laneAtCol(d.peakLane) + .5f) / d.nLanes * W - W / 2;
-                    float y = d.peakRow / (float) (d.rows - 1) * L - L / 2;
-                    mid = proj(x, y, -(est[0] + est[1]) / 2 * zs, sc);
                 }
             }
             p.setAntiAlias(false);
@@ -385,28 +403,28 @@ public class AnalysisPanel extends FrameLayout {
                 for (int j = 1; j < Rr; j++) path.lineTo(X[i][j], Y[i][j]);
                 c.drawPath(path, lp);
             }
-            if (ug && mid != null) {                    // tahmini kaynak: derinlik aralığı ve nokta
-                float x = (d.laneAtCol(d.peakLane) + .5f) / d.nLanes * W - W / 2;
-                float y = d.peakRow / (float) (d.rows - 1) * L - L / 2;
-                float[] s0 = proj(x, y, 0, sc), a = proj(x, y, -est[0] * zs, sc), b = proj(x, y, -est[1] * zs, sc);
-                lp.setStyle(Paint.Style.STROKE); lp.setStrokeWidth(dp(1)); lp.setColor(Color.WHITE); c.drawLine(s0[0], s0[1], a[0], a[1], lp);
-                lp.setStrokeWidth(dp(6)); lp.setColor(Ui.GOLD); c.drawLine(a[0], a[1], b[0], b[1], lp);
-                lp.setStyle(Paint.Style.FILL); lp.setColor(ScanData.color(d.peak(), R)); c.drawCircle(mid[0], mid[1], dp(11), lp);
-                lp.setColor(Color.WHITE); lp.setTextSize(dp(14)); lp.setTextAlign(Paint.Align.CENTER);
-                c.drawText(f("≈ %d–%d cm", Math.round(est[0] * 100), Math.round(est[1] * 100)), mid[0], mid[1] + dp(28), lp);
-            }
-            if (selA > 0 || selB < 1) {                 // seçim sınırları
-                lp.setStyle(Paint.Style.STROKE); lp.setStrokeWidth(dp(2.5f)); lp.setColor(Ui.GOLD);
-                for (float edge : new float[]{selA, selB}) {
-                    int j = Math.round(edge * (Rr - 1));
-                    path.reset(); path.moveTo(X[0][j], Y[0][j]);
-                    for (int i = 1; i < C; i++) path.lineTo(X[i][j], Y[i][j]);
-                    c.drawPath(path, lp);
+            if (ug) {                                   // her anomali kendi tahmini derinliğinde
+                for (float[] q : found) {
+                    float x = (d.laneAtCol((int) q[0]) + .5f) / d.nLanes * W - W / 2;
+                    float y = q[1] / (d.rows - 1) * L - L / 2;
+                    boolean known = q[3] >= 0;
+                    float[] s0 = proj(x, y, 0, sc), a = proj(x, y, -Math.max(0, q[3]) * zs, sc),
+                            b = proj(x, y, -Math.max(0, q[4]) * zs, sc), m = proj(x, y, known ? -(q[3] + q[4]) / 2 * zs : 0, sc);
+                    int col = vivid(ScanData.color(q[2], R));
+                    lp.setStyle(Paint.Style.STROKE); lp.setStrokeWidth(dp(1)); lp.setColor(Color.WHITE); c.drawLine(s0[0], s0[1], a[0], a[1], lp);
+                    if (known) { lp.setStrokeWidth(dp(5)); lp.setColor(col); c.drawLine(a[0], a[1], b[0], b[1], lp); }
+                    lp.setStyle(Paint.Style.FILL); lp.setColor(col); c.drawCircle(m[0], m[1], dp(10), lp);
+                    lp.setStyle(Paint.Style.STROKE); lp.setStrokeWidth(dp(2)); lp.setColor(Color.WHITE); c.drawCircle(m[0], m[1], dp(10), lp);
+                    lp.setStyle(Paint.Style.FILL); lp.setTextSize(dp(12)); lp.setTextAlign(Paint.Align.CENTER);
+                    lp.setShadowLayer(dp(3), 0, 0, Color.BLACK);
+                    String kind = f("%s %+.1f µT", q[2] > 0 ? "Artı" : "Eksi", q[2]);
+                    c.drawText(known ? f("%s · %d–%d cm", kind, Math.round(q[3] * 100), Math.round(q[4] * 100)) : kind + " · derinlik ?", m[0], m[1] + dp(25), lp);
+                    lp.clearShadowLayer();
                 }
             }
             lp.setStyle(Paint.Style.FILL); lp.setColor(0xFFBBBBBB); lp.setTextSize(dp(11)); lp.setTextAlign(Paint.Align.CENTER);
-            if (ug) c.drawText(est == null ? "Derinlik hesaplanamadı (sinyal zayıf ya da kenarda)"
-                    : f("Yalnız en güçlü nokta · kaba tahmin · kutu derinliği %d cm", Math.round(deep * 100)), getWidth() / 2f, getHeight() - dp(24), lp);
+            if (ug) c.drawText(found.isEmpty() ? "Belirgin sinyal yok: derinlik gösterilmiyor"
+                    : f("Derinlikler kaba tahmin · kutu %d cm", Math.round(deep * 100)), getWidth() / 2f, getHeight() - dp(24), lp);
             float bx = getWidth() - dp(20), top = dp(56), bh = dp(150);
             for (int k2 = 0; k2 < 60; k2++) {
                 lp.setColor(vivid(ScanData.color(R * (1 - k2 / 29.5f), R)));
@@ -415,10 +433,12 @@ public class AnalysisPanel extends FrameLayout {
             lp.setColor(Color.WHITE); lp.setTextSize(dp(10)); lp.setTextAlign(Paint.Align.RIGHT);
             c.drawText(f("%+.1f µT", R), bx + dp(10), top - dp(4), lp); c.drawText(f("%+.1f µT", -R), bx + dp(10), top + bh + dp(12), lp);
             lp.setTextAlign(Paint.Align.CENTER);
-            chip.set(dp(8), dp(8), dp(140), dp(42));
+            if (flat) chip.setEmpty(); else chip.set(dp(8), dp(8), dp(140), dp(42));
+            if (!flat) {
             lp.setColor(under ? Ui.GOLD : 0xFF2A1F17); c.drawRoundRect(chip, dp(17), dp(17), lp);
             lp.setColor(under ? 0xFF1A1410 : Color.WHITE); lp.setTextSize(dp(13));
             c.drawText(under ? "Yer altı: AÇIK" : "Yer altı: KAPALI", chip.centerX(), chip.centerY() + dp(5), lp);
+            }
             lp.setColor(0xFFBBBBBB); lp.setTextSize(dp(11));
             c.drawText("Döndürmek için sürükleyin", getWidth() / 2f, getHeight() - dp(8), lp);
         }
@@ -462,45 +482,6 @@ public class AnalysisPanel extends FrameLayout {
         p.setTextAlign(Paint.Align.LEFT); c.drawText("0", l, h - dp(4), p);
         p.setTextAlign(Paint.Align.RIGHT); c.drawText(Math.round(d.length * 100) + " cm", r, h - dp(4), p);
         p.setFakeBoldText(false);
-    }
-
-    // ===================================================== Derinlik
-    class DepthView extends View {
-        final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
-        DepthView(Context c) { super(c); }
-        @Override protected void onDraw(Canvas c) {
-            if (d == null) return;
-            float[] g = d.grid[d.peakLane]; int r0 = d.peakRow; float P = g[r0], half = P / 2, sg = Math.signum(P);
-            float xl = -1, xr = -1;
-            for (int r = r0; r > 0; r--) if ((g[r - 1] - half) * sg <= 0) { float t = (g[r] - half) / (g[r] - g[r - 1]); xl = (r - t) * ScanData.BIN; break; }
-            for (int r = r0; r < g.length - 1; r++) if ((g[r + 1] - half) * sg <= 0) { float t = (g[r] - half) / (g[r] - g[r + 1]); xr = (r + t) * ScanData.BIN; break; }
-            float hph = d.phoneHeight();
-            String main, det;
-            float minSig = Math.max(2.5f, d.noise * 4);
-            if (Math.abs(P) < minSig) {
-                main = "Belirgin sinyal yok"; det = f("En güçlü değer %+.1f µT, gürültüye yakın. Derinlik hesaplanmadı.", P);
-                xl = xr = -1;
-            } else if (xl < 0 || xr < 0) {
-                main = "Anomali alan kenarına taşıyor"; det = "Derinlik için alanı bu yöne genişletip tekrar tarayın.";
-            } else {
-                float x2 = (xr - xl) / 2, zMin = 1.3f * x2 - hph, zMax = 2.0f * x2 - hph;
-                if (zMax <= 0.05f) main = "Kaynak yüzeye çok yakın (0–10 cm)";
-                else main = f("Tahmini derinlik: %d–%d cm", Math.round(Math.max(0, zMin) * 100), Math.round(zMax * 100));
-                det = f("Yarım genişlik %.0f cm · sensör yüksekliği ~%.2f m (ayar)", x2 * 100, hph);
-            }
-            String where = f("Hat %d, %.2f m · %+.1f µT", d.peakLane + 1, r0 * ScanData.BIN, P);
-            p.setColor(Ui.GOLD); p.setTextSize(dp(20)); p.setFakeBoldText(true); p.setTextAlign(Paint.Align.CENTER);
-            float cx = getWidth() / 2f, y = dp(34);
-            c.drawText(main, cx, y, p);
-            p.setFakeBoldText(false); p.setColor(Color.WHITE); p.setTextSize(dp(13));
-            c.drawText(where, cx, y + dp(24), p);
-            c.drawText(det, cx, y + dp(44), p);
-            p.setColor(0xFFAAAAAA); p.setTextSize(dp(11));
-            c.drawText("Kaba tahmindir (±%50). Telefon sensörü sınırlıdır; fluxgate ile doğrulayın.", cx, y + dp(62), p);
-            c.save(); c.translate(0, y + dp(76));
-            drawProfile(c, getWidth(), getHeight() - y - dp(84), g, xl, xr, p);
-            c.restore();
-        }
     }
 
     /** Kaydetmek için 2D harita görüntüsü */

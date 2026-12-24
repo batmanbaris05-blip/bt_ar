@@ -34,7 +34,7 @@ public class HatActivity extends Activity implements SensorEventListener {
     int lane = 0; ScanData data;
 
     final Handler h = new Handler(Looper.getMainLooper());
-    TextView status, go, refBtn, redoBtn, setBtn, dirBtn, heightBtn, resultBtn;
+    TextView status, go, refBtn, redoBtn, setBtn, dirBtn, heightBtn, pointerBtn, resultBtn;
     MapView map; AnalysisPanel panel;
 
     int dp(float v) { return Ui.dp(this, v); }
@@ -65,6 +65,12 @@ public class HatActivity extends Activity implements SensorEventListener {
         root.addView(row(refBtn, redoBtn, setBtn));
         dirBtn = small("Yürüyüş: tek yön"); resultBtn = small("Analiz"); heightBtn = small("Yükseklik: 20 cm");
         root.addView(row(dirBtn, heightBtn, resultBtn));
+        pointerBtn = small("Pointer modu");
+        root.addView(row(pointerBtn));
+        pointerBtn.setOnClickListener(v -> {
+            if (walking) { toast("Önce hattı bitirin"); return; }
+            startActivity(new android.content.Intent(this, PointerActivity.class));   // tarama bu ekranda saklı kalır
+        });
         frame.addView(root, new FrameLayout.LayoutParams(-1, -1));
 
         panel = new AnalysisPanel(this, new AnalysisPanel.Listener() {
