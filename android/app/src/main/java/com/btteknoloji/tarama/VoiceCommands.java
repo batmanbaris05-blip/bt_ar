@@ -1,13 +1,16 @@
 package com.btteknoloji.tarama;
 
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.ResolveInfo;
 import android.media.AudioManager;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.speech.RecognitionListener;
+import android.speech.RecognitionService;
 import android.speech.RecognizerIntent;
 import android.speech.SpeechRecognizer;
 
@@ -48,8 +51,22 @@ public class VoiceCommands implements RecognitionListener {
     void create(boolean device) {
         if (sr != null) { try { sr.destroy(); } catch (Exception ignored) {} }
         onDevice = device;
-        sr = device && Build.VERSION.SDK_INT >= 31 ? SpeechRecognizer.createOnDeviceSpeechRecognizer(ctx) : SpeechRecognizer.createSpeechRecognizer(ctx);
+        if (device && Build.VERSION.SDK_INT >= 31) sr = SpeechRecognizer.createOnDeviceSpeechRecognizer(ctx);
+        else {
+            // telefonun varsayılanı yerine Google'ın tanıyıcısı (Google mikrofonu bu telefonda duyuyor)
+            ComponentName g = google();
+            sr = g != null ? SpeechRecognizer.createSpeechRecognizer(ctx, g) : SpeechRecognizer.createSpeechRecognizer(ctx);
+        }
         sr.setRecognitionListener(this);
+    }
+    ComponentName google() {
+        ComponentName found = null;
+        for (ResolveInfo r : ctx.getPackageManager().queryIntentServices(new Intent(RecognitionService.SERVICE_INTERFACE), 0)) {
+            String pk = r.serviceInfo.packageName;
+            if (pk.equals("com.google.android.googlequicksearchbox")) return new ComponentName(pk, r.serviceInfo.name);
+            if (pk.startsWith("com.google.")) found = new ComponentName(pk, r.serviceInfo.name);
+        }
+        return found;
     }
     public void stop() {
         on = false; h.removeCallbacksAndMessages(null);
@@ -76,7 +93,7 @@ public class VoiceCommands implements RecognitionListener {
         i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
         i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "tr-TR");
         i.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3);
-        i.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1500);
+        i.putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, ctx.getPackageName());
         i.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
         loudest = -100; spoke = false; partial = "";
         // bazı telefonlar başlama sesini müzik kanalından çalar: başlarken kısa süre kıs (uygulama konuşmuyorsa)
