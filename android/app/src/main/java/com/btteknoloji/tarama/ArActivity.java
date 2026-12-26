@@ -74,6 +74,7 @@ public class ArActivity extends Activity implements SensorEventListener {
     ScanData data;
     volatile float[][] bSum; volatile int[][] bCnt;      // canlı renkler için 10 cm'lik kutular
     long lastWarn;
+    volatile boolean onRing; long ringSince;      // telefon başlangıç halkasının tam üstünde mi
     Handler ui = new Handler(Looper.getMainLooper());
 
     int dp(float v) { return Ui.dp(this, v); }
@@ -316,10 +317,14 @@ public class ArActivity extends Activity implements SensorEventListener {
     void setPaused(boolean p) { paused = p; }
     void startWalk() {
         if (!camTrack) { toast("Kamera takip etmiyor: telefonu yola doğru tutup biraz gezdirin"); return; }
+        laneCoords();
+        if (Math.hypot(curS, curOff) > RING_R) { toast("Halkanın tam üstüne gelin"); return; }
+        onRing = false; ringSince = 0;
         laneState = WALK; paused = false; maxS = 0; progress = 0;
         Beeper.tone(1200, 150); vib(80);
         say("Yürüyün");
     }
+    static final float RING_R = 0.18f;          // halkanın dış yarıçapı kadar (m)
     /** Kameranın (telefonun) konumundan: bu hattaki ilerleme ve yana sapma (metre) */
     void laneCoords() {
         float x, z; synchronized (camP) { x = camP[0]; z = camP[2]; }
@@ -390,7 +395,11 @@ public class ArActivity extends Activity implements SensorEventListener {
                 else if (Math.abs(curOff) > Math.max(0.25f, spacing * 0.6f) && now - lastWarn > 2500) { lastWarn = now; vib(60); }
             } else if (laneState == GOTO) {
                 float hd = camF[0] * D[0] + camF[2] * D[2];
-                if (Math.abs(curOff) < 0.4f && curS > -0.6f && curS < 0.45f && hd > 0.3f) startWalk();
+                // halka yeşile döner; üstünde yarım saniyeden biraz uzun durunca yürüme başlar
+                onRing = Math.hypot(curS, curOff) <= RING_R;
+                if (!onRing || hd <= 0.3f) ringSince = 0;
+                else if (ringSince == 0) ringSince = now;
+                else if (now - ringSince >= 700) startWalk();
             }
         }
         if (ph >= DRAWN) mini.invalidate();
@@ -957,6 +966,7 @@ public class ArActivity extends Activity implements SensorEventListener {
                 if ( (phase == SCAN && i == lane && laneState != WALK)) { rr = .95f; rg = .76f; rb = .3f; }
                 if (phase == SCAN && i == lane && laneState == WALK) { rr = .16f; rg = .85f; rb = .27f; }
                 if (d != null && d.done[i]) { rr = .16f; rg = .85f; rb = .27f; }
+                if (phase == SCAN && i == lane && laneState == GOTO && onRing) { rr = .16f; rg = .85f; rb = .27f; }
                 ring(u, w0, .07f, .11f, .006f, rr, rg, rb, 1f);
             }
             // telefonun yerdeki izdüşümü: "buradasınız"
