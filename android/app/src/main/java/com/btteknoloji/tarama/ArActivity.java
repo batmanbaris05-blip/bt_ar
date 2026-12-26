@@ -364,8 +364,7 @@ public class ArActivity extends Activity implements SensorEventListener {
         data.build(); phase = RESULT;
         Beeper.tone(1320, 250);
         say("Tarama bitti");
-        panel.setData(data, null);
-        showPanel();
+        panel.setData(data, null);          // ekran kamerada kalır; "Analiz" ile ayrıntı ve Kaydet açılır
         snapReq = true;
     }
     void showPanel() { if (data != null && data.grid != null) panel.setVisibility(View.VISIBLE); }
@@ -513,8 +512,11 @@ public class ArActivity extends Activity implements SensorEventListener {
                 String t = String.format(new Locale("tr", "TR"), "%+.1f", v);
                 p.setTextSize(15 * d * k);
                 float half = p.measureText(t) / 2 + 6 * d * k;
-                p.setColor(0xB0020A0E); c.drawRoundRect(x - half, y - 12 * d * k, x + half, y + 9 * d * k, 8 * d, 8 * d, p);
-                p.setColor(Color.WHITE); c.drawText(t, x, y + 4 * d * k, p);
+                int col = ScanData.color(v, sd.range(1f));
+                p.setColor(0xD0000000 | (col & 0x00FFFFFF)); c.drawRoundRect(x - half, y - 12 * d * k, x + half, y + 9 * d * k, 8 * d, 8 * d, p);
+                // açık zeminde koyu, koyu zeminde beyaz yazı
+                boolean light = Color.red(col) * 0.3f + Color.green(col) * 0.6f + Color.blue(col) * 0.1f > 130;
+                p.setColor(light ? 0xFF04181B : Color.WHITE); c.drawText(t, x, y + 4 * d * k, p);
             }
         }
         @Override protected void onDraw(Canvas c) {
