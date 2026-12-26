@@ -303,9 +303,6 @@ public class ArActivity extends Activity implements SensorEventListener {
         }
     }
     void startScan() {
-        float lo = laneU[0], hi = laneU[0];
-        for (int i = 1; i < nLanes; i++) { lo = Math.min(lo, laneU[i]); hi = Math.max(hi, laneU[i]); }
-        spacing = nLanes > 1 ? Math.max(0.1f, (hi - lo) / (nLanes - 1)) : 0.5f;
         data = new ScanData(nLanes, spacing, laneLen, side);
         int bins = (int) Math.ceil(laneLen / 0.1f) + 1;
         bSum = new float[nLanes][bins]; bCnt = new int[nLanes][bins];
