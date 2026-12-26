@@ -24,8 +24,8 @@ public class SettingsSheet extends Dialog {
         ScrollView sv = new ScrollView(c);
         LinearLayout v = new LinearLayout(c); v.setOrientation(LinearLayout.VERTICAL);
         v.setPadding(dp(20), dp(18), dp(20), dp(20));
-        GradientDrawable bg = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[]{0xFF2B2119, 0xFF120E0B});
-        bg.setCornerRadius(dp(26)); bg.setStroke(dp(1), 0x66F2C14E);
+        GradientDrawable bg = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[]{0xFF0D2A2E, 0xFF030D10});
+        bg.setCornerRadius(dp(26)); bg.setStroke(dp(1), 0x6600E5C8);
         v.setBackground(bg);
         sv.addView(v);
 
@@ -36,7 +36,7 @@ public class SettingsSheet extends Dialog {
         head.addView(lg, new LinearLayout.LayoutParams(dp(58), dp(58)));
         LinearLayout ht = new LinearLayout(c); ht.setOrientation(LinearLayout.VERTICAL); ht.setPadding(dp(12), 0, 0, 0);
         ht.addView(Ui.text(c, "Tarama Ayarı", 24, Color.WHITE, true));
-        ht.addView(Ui.text(c, "Hatları, aralığı ve uzunluğu seçin", 14, 0xFFBFB3A3, false));
+        ht.addView(Ui.text(c, "Hatları, aralığı ve uzunluğu seçin", 14, 0xFFA3BFBC, false));
         head.addView(ht);
         v.addView(head);
 
@@ -54,7 +54,7 @@ public class SettingsSheet extends Dialog {
         tg.addView(toggle("📳 Metal bip", () -> beep, x -> beep = x), new LinearLayout.LayoutParams(0, -2, 1f));
         v.addView(tg);
 
-        TextView go = Ui.pillText(c, "BAŞLA", Ui.GOLD, 0xFF1A1410, 0); go.setTextSize(20);
+        TextView go = Ui.pillText(c, "BAŞLA", Ui.GOLD, 0xFF04181B, 0); go.setTextSize(20);
         go.setPadding(0, dp(14), 0, dp(14));
         LinearLayout.LayoutParams gl = new LinearLayout.LayoutParams(-1, -2); gl.topMargin = dp(18);
         v.addView(go, gl);
@@ -77,7 +77,7 @@ public class SettingsSheet extends Dialog {
         LinearLayout r = new LinearLayout(c); r.setGravity(Gravity.CENTER_VERTICAL); r.setPadding(dp(14), dp(10), dp(10), dp(10));
         GradientDrawable g = new GradientDrawable(); g.setColor(0x22FFFFFF); g.setCornerRadius(dp(16)); r.setBackground(g);
         LinearLayout t = new LinearLayout(c); t.setOrientation(LinearLayout.VERTICAL);
-        t.addView(Ui.text(c, label, 12, 0xFFBFB3A3, true));
+        t.addView(Ui.text(c, label, 12, 0xFFA3BFBC, true));
         TextView tv = Ui.text(c, val.get(), 26, Color.WHITE, true); t.addView(tv);
         r.addView(t, new LinearLayout.LayoutParams(0, -2, 1f));
         TextView m = circle("−"), p = circle("+");
@@ -89,7 +89,7 @@ public class SettingsSheet extends Dialog {
     }
     TextView circle(String s) {
         TextView t = Ui.text(c, s, 26, Ui.GOLD, true); t.setGravity(Gravity.CENTER);
-        GradientDrawable g = new GradientDrawable(); g.setShape(GradientDrawable.OVAL); g.setColor(0xFF1A1410); g.setStroke(dp(2), Ui.GOLD);
+        GradientDrawable g = new GradientDrawable(); g.setShape(GradientDrawable.OVAL); g.setColor(0xFF04181B); g.setStroke(dp(2), Ui.GOLD);
         t.setBackground(g); t.setLayoutParams(new LinearLayout.LayoutParams(dp(50), dp(50)));
         return t;
     }
@@ -98,7 +98,7 @@ public class SettingsSheet extends Dialog {
         Runnable paint = () -> {
             boolean on = get.get();
             t.setBackground(Ui.pill(c, on ? Ui.GOLD : 0x22FFFFFF, on ? 0 : 0x55FFFFFF));
-            t.setTextColor(on ? 0xFF1A1410 : 0xFFDDDDDD);
+            t.setTextColor(on ? 0xFF04181B : 0xFFDDDDDD);
         };
         paint.run();
         t.setOnClickListener(x -> { set.set(!get.get()); paint.run(); });

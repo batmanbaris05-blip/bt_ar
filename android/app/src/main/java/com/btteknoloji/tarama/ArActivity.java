@@ -114,7 +114,7 @@ public class ArActivity extends Activity implements SensorEventListener {
         tr.addView(close, new FrameLayout.LayoutParams(-2, -2, Gravity.END | Gravity.CENTER_VERTICAL));
         top.addView(tr);
         LinearLayout seg = new LinearLayout(this); seg.setBackground(Ui.pill(this, Ui.DARK, 0));
-        segL = Ui.pillText(this, "Soldan başla", Ui.GOLD, 0xFF1A1410, 0);
+        segL = Ui.pillText(this, "Soldan başla", Ui.GOLD, 0xFF04181B, 0);
         segR = Ui.pillText(this, "Sağdan başla", 0, Color.WHITE, 0);
         seg.addView(segL); seg.addView(segR);
         LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(-2, -2); slp.gravity = Gravity.CENTER_HORIZONTAL; slp.topMargin = dp(12);
@@ -126,7 +126,7 @@ public class ArActivity extends Activity implements SensorEventListener {
         LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(-2, -2); dlp.gravity = Gravity.CENTER_HORIZONTAL; dlp.topMargin = dp(6);
         top.addView(dbgTxt, dlp);
         dbgTxt.setVisibility(View.GONE);
-        heardTxt = Ui.pillText(this, "", 0xCC201813, Ui.GOLD, 0); heardTxt.setTextSize(14); heardTxt.setVisibility(View.GONE);
+        heardTxt = Ui.pillText(this, "", 0xCC081A1E, Ui.GOLD, 0); heardTxt.setTextSize(14); heardTxt.setVisibility(View.GONE);
         LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(-2, -2); hlp.gravity = Gravity.CENTER_HORIZONTAL; hlp.topMargin = dp(8);
         top.addView(heardTxt, hlp);
         root.addView(top, new FrameLayout.LayoutParams(-1, -2, Gravity.TOP));
@@ -141,7 +141,7 @@ public class ArActivity extends Activity implements SensorEventListener {
         midRow.setPadding(dp(12), 0, dp(12), dp(10));
         lower.addView(midRow, new LinearLayout.LayoutParams(-1, -2));
         camBar = new LinearLayout(this); camBar.setGravity(Gravity.CENTER);
-        TextView anaBtn = Ui.pillText(this, "Analiz", Ui.GOLD, 0xFF1A1410, 0);
+        TextView anaBtn = Ui.pillText(this, "Analiz", Ui.GOLD, 0xFF04181B, 0);
         TextView newBtn = Ui.pillText(this, "Yeni tarama", Ui.DARK, Ui.GOLD, Ui.GOLD);
         LinearLayout.LayoutParams cl = new LinearLayout.LayoutParams(-2, -2); cl.setMargins(dp(6), 0, dp(6), dp(18));
         camBar.addView(anaBtn, cl); camBar.addView(newBtn, cl);
@@ -213,8 +213,8 @@ public class ArActivity extends Activity implements SensorEventListener {
     void setSide(int s) {
         if (phase >= SCAN) { toast("Tarama başladı, yön değişmez"); return; }
         side = s;
-        segL.setBackground(s > 0 ? Ui.pill(this, Ui.GOLD, 0) : null); segL.setTextColor(s > 0 ? 0xFF1A1410 : Color.WHITE);
-        segR.setBackground(s < 0 ? Ui.pill(this, Ui.GOLD, 0) : null); segR.setTextColor(s < 0 ? 0xFF1A1410 : Color.WHITE);
+        segL.setBackground(s > 0 ? Ui.pill(this, Ui.GOLD, 0) : null); segL.setTextColor(s > 0 ? 0xFF04181B : Color.WHITE);
+        segR.setBackground(s < 0 ? Ui.pill(this, Ui.GOLD, 0) : null); segR.setTextColor(s < 0 ? 0xFF04181B : Color.WHITE);
         hint.invalidate();
     }
     void retake() { if (phase >= SCAN) return; phase = CAMERA; }
@@ -500,7 +500,7 @@ public class ArActivity extends Activity implements SensorEventListener {
         MiniMap(Context c) { super(c); }
         @Override protected void onDraw(Canvas c) {
             float d = getResources().getDisplayMetrics().density, w = getWidth(), h = getHeight();
-            p.setStyle(Paint.Style.FILL); p.setColor(0xCC14100D); c.drawRoundRect(0, 0, w, h, 14 * d, 14 * d, p);
+            p.setStyle(Paint.Style.FILL); p.setColor(0xCC061215); c.drawRoundRect(0, 0, w, h, 14 * d, 14 * d, p);
             int n = nLanes; float sp = spacing, L = laneLen;
             float lo = 0, hi = 0;
             for (int i = 0; i < n; i++) { lo = Math.min(lo, laneU[i]); hi = Math.max(hi, laneU[i]); }

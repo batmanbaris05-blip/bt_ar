@@ -8,10 +8,20 @@ import android.view.Gravity;
 import android.view.View;
 import android.widget.*;
 
-/** Ortak görünüm: koyu zemin, altın vurgu. */
+/** Ortak görünüm: koyu zemin, turkuaz vurgu (GOLD adı eski temadan kaldı). */
 public final class Ui {
-    public static final int GOLD = 0xFFF2C14E, DARK = 0xF0201813, PANEL = 0xFF14100D, GREEN = 0xFF28D846;
+    public static final int GOLD = 0xFF00E5C8, DARK = 0xF0081A1E, PANEL = 0xFF061215, GREEN = 0xFF28D846;
     private Ui() {}
+
+    private static Typeface regular, heavy;
+    /** Exo 2 yazı tipi (assets/fonts) */
+    public static Typeface font(Context c, boolean bold) {
+        if (regular == null) {
+            regular = Typeface.createFromAsset(c.getAssets(), "fonts/exo2_500.ttf");
+            heavy = Typeface.createFromAsset(c.getAssets(), "fonts/exo2_700.ttf");
+        }
+        return bold ? heavy : regular;
+    }
 
     public static int dp(Context c, float v) { return Math.round(v * c.getResources().getDisplayMetrics().density); }
 
@@ -24,7 +34,7 @@ public final class Ui {
 
     public static TextView text(Context c, String t, float sp, int color, boolean bold) {
         TextView v = new TextView(c); v.setText(t); v.setTextSize(sp); v.setTextColor(color);
-        if (bold) v.setTypeface(Typeface.DEFAULT_BOLD);
+        v.setTypeface(font(c, bold));
         return v;
     }
 
@@ -46,8 +56,8 @@ public final class Ui {
     /** Kalibrasyon halkası: progress 0..1 dolar ve yüzde yazar; bitince (value) ölçülen zemin değeri yazılır */
     public static void calibRing(Canvas c, Paint p, float cx, float cy, float R, float progress, float value) {
         boolean done = progress >= 1f;
-        p.setStyle(Paint.Style.FILL); p.setColor(0xF00D0B09); c.drawCircle(cx, cy, R * 1.12f, p);
-        p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(R * 0.14f); p.setColor(0xFF3A332B); c.drawCircle(cx, cy, R, p);
+        p.setStyle(Paint.Style.FILL); p.setColor(0xF0030D10); c.drawCircle(cx, cy, R * 1.12f, p);
+        p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(R * 0.14f); p.setColor(0xFF1E3A3F); c.drawCircle(cx, cy, R, p);
         p.setStrokeCap(Paint.Cap.ROUND); p.setColor(done ? GREEN : GOLD);
         c.drawArc(new RectF(cx - R, cy - R, cx + R, cy + R), -90, 360 * Math.min(1f, progress), false, p);
         p.setStrokeCap(Paint.Cap.BUTT);
@@ -70,9 +80,9 @@ public final class Ui {
         @Override protected void onMeasure(int w, int h) { setMeasuredDimension(size, size); }
         @Override protected void onDraw(Canvas c) {
             float r = size / 2f, cx = r, cy = r, sw = size * 0.035f + 1;
-            p.setStyle(Paint.Style.FILL); p.setColor(filled ? GOLD : 0xFF1A1410); c.drawCircle(cx, cy, r - sw, p);
-            p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(sw); p.setColor(filled ? GOLD : 0xFFEDE6D8); c.drawCircle(cx, cy, r - sw, p);
-            int ic = filled ? 0xFF1A1410 : GOLD; float k = r * 0.42f;
+            p.setStyle(Paint.Style.FILL); p.setColor(filled ? GOLD : 0xFF04181B); c.drawCircle(cx, cy, r - sw, p);
+            p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(sw); p.setColor(filled ? GOLD : 0xFFEBFFFC); c.drawCircle(cx, cy, r - sw, p);
+            int ic = filled ? 0xFF04181B : GOLD; float k = r * 0.42f;
             p.setColor(ic); p.setStrokeCap(Paint.Cap.ROUND); p.setStrokeWidth(size * 0.06f);
             pt.reset();
             switch (icon) {
@@ -104,7 +114,7 @@ public final class Ui {
                     if (off) { p.setColor(0xFFFF5040); c.drawLine(cx - k * .7f, cy - k * .7f, cx + k * .7f, cy + k * .7f, p); }
                     break;
                 case CLOSE:
-                    p.setStyle(Paint.Style.STROKE); p.setColor(0xFFEDE6D8);
+                    p.setStyle(Paint.Style.STROKE); p.setColor(0xFFEBFFFC);
                     c.drawLine(cx - k * .5f, cy - k * .5f, cx + k * .5f, cy + k * .5f, p); c.drawLine(cx + k * .5f, cy - k * .5f, cx - k * .5f, cy + k * .5f, p);
                     break;
                 case REFRESH:

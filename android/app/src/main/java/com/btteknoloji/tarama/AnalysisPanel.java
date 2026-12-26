@@ -52,7 +52,7 @@ public class AnalysisPanel extends FrameLayout {
         String[] names = {"Harita", "2D", "3D", "Derinlik Analizi"};
         for (int i = 0; i < 4; i++) {
             final int k = i;
-            TextView t = Ui.pillText(c, names[i], 0xFF2A1F17, Color.WHITE, Ui.GOLD);
+            TextView t = Ui.pillText(c, names[i], 0xFF0D2A2E, Color.WHITE, Ui.GOLD);
             t.setTextSize(i == 3 ? 14 : 16); t.setPadding(dp(i == 3 ? 12 : 16), dp(9), dp(i == 3 ? 12 : 16), dp(9));
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2); lp.setMargins(dp(3), 0, dp(3), 0);
             tr.addView(t, lp); tabs[i] = t;
@@ -71,7 +71,7 @@ public class AnalysisPanel extends FrameLayout {
         snapBox = new FrameLayout(c);
         snapImg = new ImageView(c); snapImg.setScaleType(ImageView.ScaleType.FIT_CENTER);
         snapBox.addView(snapImg, new LayoutParams(-1, -1));
-        TextView camBtn = Ui.pillText(c, "Kamerada göster", 0xE0201813, Ui.GOLD, Ui.GOLD);
+        TextView camBtn = Ui.pillText(c, "Kamerada göster", 0xE0081A1E, Ui.GOLD, Ui.GOLD);
         LayoutParams cbl = new LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL); cbl.bottomMargin = dp(12);
         snapBox.addView(camBtn, cbl);
         camBtn.setOnClickListener(x -> lis.onShowCamera());
@@ -143,7 +143,7 @@ public class AnalysisPanel extends FrameLayout {
     }
 
     GradientDrawable card() {
-        GradientDrawable g = new GradientDrawable(); g.setColor(0xFF1B1612); g.setCornerRadius(dp(18)); g.setStroke(dp(1), 0xFF6E655A); return g;
+        GradientDrawable g = new GradientDrawable(); g.setColor(0xFF0A1C20); g.setCornerRadius(dp(18)); g.setStroke(dp(1), 0xFF2E6660); return g;
     }
     int dp(float x) { return Ui.dp(ctx, x); }
 
@@ -159,8 +159,8 @@ public class AnalysisPanel extends FrameLayout {
         tab = t;
         for (int i = 0; i < 4; i++) {
             boolean on = i == t;
-            tabs[i].setBackground(Ui.pill(ctx, on ? Ui.GOLD : 0xFF2A1F17, Ui.GOLD));
-            tabs[i].setTextColor(on ? 0xFF1A1410 : (i == 3 ? 0xFFF5E6B0 : Color.WHITE));
+            tabs[i].setBackground(Ui.pill(ctx, on ? Ui.GOLD : 0xFF0D2A2E, Ui.GOLD));
+            tabs[i].setTextColor(on ? 0xFF04181B : (i == 3 ? 0xFFB8FFF2 : Color.WHITE));
         }
         snapBox.setVisibility(t == 0 ? VISIBLE : GONE);
         map2d.setVisibility(t == 1 ? VISIBLE : GONE);
@@ -472,8 +472,8 @@ public class AnalysisPanel extends FrameLayout {
             lp.setTextAlign(Paint.Align.CENTER);
             if (flat) chip.setEmpty(); else chip.set(dp(8), dp(8), dp(140), dp(42));
             if (!flat) {
-            lp.setColor(under ? Ui.GOLD : 0xFF2A1F17); c.drawRoundRect(chip, dp(17), dp(17), lp);
-            lp.setColor(under ? 0xFF1A1410 : Color.WHITE); lp.setTextSize(dp(13));
+            lp.setColor(under ? Ui.GOLD : 0xFF0D2A2E); c.drawRoundRect(chip, dp(17), dp(17), lp);
+            lp.setColor(under ? 0xFF04181B : Color.WHITE); lp.setTextSize(dp(13));
             c.drawText(under ? "Yer altı: AÇIK" : "Yer altı: KAPALI", chip.centerX(), chip.centerY() + dp(5), lp);
             }
             lp.setColor(0xFFBBBBBB); lp.setTextSize(dp(11));
@@ -509,7 +509,7 @@ public class AnalysisPanel extends FrameLayout {
         }
         float xm = l + (r - l) * mi / (n - 1f), ym = b - (g[mi] - lo) / (hi - lo) * (b - t);
         p.setStyle(Paint.Style.FILL); p.setColor(Color.WHITE); c.drawCircle(xm, ym, dp(5), p);
-        p.setColor(0xFF1B1612); c.drawCircle(xm, ym, dp(2.5f), p);
+        p.setColor(0xFF0A1C20); c.drawCircle(xm, ym, dp(2.5f), p);
         if (hl >= 0 && hr >= 0) {
             p.setColor(Ui.GOLD); p.setStrokeWidth(dp(1.5f)); p.setStyle(Paint.Style.STROKE);
             float xa = l + (r - l) * hl / d.length, xb = l + (r - l) * hr / d.length, yh = b - (g[mi] / 2 - lo) / (hi - lo) * (b - t);
