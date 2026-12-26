@@ -898,11 +898,15 @@ public class ArActivity extends Activity implements SensorEventListener {
         }
         final java.util.ArrayList<Anchor> lanes = new java.util.ArrayList<>(); Anchor endAnchor; float lastX, lastY;
         int builtSide, builtCount; float builtSpacing;
-        /** İlk çizgiden, seçilen sayı ve aralıkla bütün hatlar; hepsi ilk çizginin iki çapasına bağlı */
+        /** İlk çizgiden, seçilen sayı ve aralıkla bütün hatlar; her biri kendi çapasında */
         void buildLanes() {
             for (Anchor a : lanes) if (a != anchor) a.detach();
             lanes.clear(); lanes.add(anchor);
             builtSide = side; builtCount = wantLanes; builtSpacing = spacing;
+            for (int i = 1; i < builtCount; i++) {
+                float u = builtSide * i * builtSpacing;
+                lanes.add(session.createAnchor(Pose.makeTranslation(O[0] + Rv[0] * u, O[1], O[2] + Rv[2] * u)));
+            }
             nLanes = builtCount;
             for (int i = 0; i < nLanes; i++) { laneU[i] = builtSide * i * builtSpacing; laneW[i] = 0; }
         }
@@ -912,7 +916,7 @@ public class ArActivity extends Activity implements SensorEventListener {
             if (endAnchor != null) endAnchor.detach();
             anchor = null; endAnchor = null;
         }
-        /** Başlangıç ve yön ilk çizginin iki ucundan; yan hatlar buna göre sabit aralıkla */
+        /** Her hat kendi çapasından okunur; yön ilk çizginin iki ucundan */
         void followAnchor() {
             if (anchor == null || endAnchor == null) return;
             if (anchor.getTrackingState() == TrackingState.TRACKING && endAnchor.getTrackingState() == TrackingState.TRACKING) {
@@ -924,6 +928,19 @@ public class ArActivity extends Activity implements SensorEventListener {
                     D[0] = dx / l; D[1] = 0; D[2] = dz / l; Rv[0] = -D[2]; Rv[1] = 0; Rv[2] = D[0];
                 }
             }
+            // tarama başlamadan önce hatlar yürüme yönüne göre sıralanır
+            if (phase == DRAWN) java.util.Collections.sort(lanes, (p, q) -> Float.compare(side * across(p), side * across(q)));
+            int n = Math.min(lanes.size(), MAX_LANES);
+            for (int i = 0; i < n; i++) {
+                float[] t = lanes.get(i).getPose().getTranslation();
+                laneU[i] = across(lanes.get(i));
+                laneW[i] = (t[0] - O[0]) * D[0] + (t[2] - O[2]) * D[2];
+            }
+            if (n > 0) nLanes = n;
+        }
+        float across(Anchor a) {
+            float[] t = a.getPose().getTranslation();
+            return (t[0] - O[0]) * Rv[0] + (t[2] - O[2]) * Rv[2];
         }
         /** Sadece gerçek zemin düzlemi (tahmin yok) */
         HitResult floorHit(Frame fr, float x, float y) {
