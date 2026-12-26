@@ -43,7 +43,10 @@ public class ArActivity extends Activity implements SensorEventListener {
     static String f(String fmt, Object... a) { return String.format(TR, fmt, a); }
 
     // ---- ayarlar
-    volatile int nLanes = 4, side = 1; volatile float spacing = 0.5f, laneLen = 3f; float stepLen = 0.55f;
+    volatile int nLanes = 1, side = 1;
+    static final int MAX_LANES = 20;
+    final float[] laneU = new float[MAX_LANES], laneW = new float[MAX_LANES];   // her hattın yana ve ileri başlangıcı (m)
+    volatile float spacing = 0.5f, laneLen = 3f; float stepLen = 0.55f;
     boolean guideOn = false, beepOn = false;
     // ---- görünümler
     GLSurfaceView gl; HintView hint; MiniMap mini; GroundRefView refView;
@@ -202,7 +205,7 @@ public class ArActivity extends Activity implements SensorEventListener {
 
     void settings() {
         new SettingsSheet(this, nLanes, spacing, laneLen, stepLen, guideOn, beepOn, (n, sp, len, stp, g, bp) -> {
-            nLanes = n; spacing = sp; laneLen = len; stepLen = stp; guideOn = g; beepOn = bp;
+            laneLen = len; stepLen = stp; guideOn = g; beepOn = bp;
         }).show();
     }
     void setSide(int s) {
@@ -220,7 +223,7 @@ public class ArActivity extends Activity implements SensorEventListener {
     int modeIdx = 0;
     Config buildConfig(int m) {
         Config c = new Config(session);
-        c.setInstantPlacementMode(Config.InstantPlacementMode.LOCAL_Y_UP);   // zemin düzlemi yokken de nokta konabilsin
+        c.setInstantPlacementMode(Config.InstantPlacementMode.DISABLED);      // tahmini yerleştirme kaydırıyordu
         if (m == 5) return c;                                                // ARCore'un kendi varsayılanları
         c.setPlaneFindingMode(Config.PlaneFindingMode.HORIZONTAL);
         c.setUpdateMode(Config.UpdateMode.BLOCKING);
@@ -288,7 +291,7 @@ public class ArActivity extends Activity implements SensorEventListener {
     // =================================================================== tarama
     void onStartBtn() {
         switch (phase) {
-            case CAMERA: case DRAG: toast("Halkaya basıp parmağınızı ileri sürükleyin"); break;
+            case CAMERA: case DRAG: toast("Yere basıp parmağınızı ileri sürükleyin"); break;
             case DRAWN: startScan(); break;
             case SCAN:
                 if (laneState == WALK) paused = !paused;
@@ -299,6 +302,9 @@ public class ArActivity extends Activity implements SensorEventListener {
         }
     }
     void startScan() {
+        float lo = laneU[0], hi = laneU[0];
+        for (int i = 1; i < nLanes; i++) { lo = Math.min(lo, laneU[i]); hi = Math.max(hi, laneU[i]); }
+        spacing = nLanes > 1 ? Math.max(0.1f, (hi - lo) / (nLanes - 1)) : 0.5f;
         data = new ScanData(nLanes, spacing, laneLen, side);
         int bins = (int) Math.ceil(laneLen / 0.1f) + 1;
         bSum = new float[nLanes][bins]; bCnt = new int[nLanes][bins];
@@ -306,7 +312,6 @@ public class ArActivity extends Activity implements SensorEventListener {
         if (!calibrated) { laneState = WAIT_CAL; startRef(); } else laneState = GOTO;
     }
     void calibrateCmd() {
-        if (phase == DRAWN) { startScan(); return; }
         if (phase == SCAN && laneState == WALK) { toast("Yürürken kalibrasyon yapılmaz"); return; }
         startRef();
     }
@@ -320,8 +325,8 @@ public class ArActivity extends Activity implements SensorEventListener {
     /** Kameranın (telefonun) konumundan: bu hattaki ilerleme ve yana sapma (metre) */
     void laneCoords() {
         float x, z; synchronized (camP) { x = camP[0]; z = camP[2]; }
-        float u = side * lane * spacing;
-        float sx = O[0] + Rv[0] * u, sz = O[2] + Rv[2] * u;
+        float u = laneU[lane], w0 = laneW[lane];
+        float sx = O[0] + Rv[0] * u + D[0] * w0, sz = O[2] + Rv[2] * u + D[2] * w0;
         curS = (x - sx) * D[0] + (z - sz) * D[2];
         curOff = (x - sx) * Rv[0] + (z - sz) * Rv[2];
     }
@@ -393,7 +398,7 @@ public class ArActivity extends Activity implements SensorEventListener {
 
         String s; String r = "";
         switch (ph) {
-            case CAMERA: s = "Telefonu yere doğru tutun. Halkaya basıp parmağınızı ileri sürükleyin"; break;
+            case CAMERA: s = ""; break;
             case DRAG: s = "İleri sürükleyin, sonra bırakın"; break;
             case DRAWN: s = "Hatlar yerde ✔  Sağa-sola sürükle: aralık · yukarı-aşağı: uzunluk. Hazırsa ▶"; break;
             case SCAN:
@@ -446,7 +451,7 @@ public class ArActivity extends Activity implements SensorEventListener {
             if (curS < -0.15f || curS > laneLen + 0.2f) return;
             if (Math.abs(curOff) > Math.max(0.4f, spacing)) return;      // hattan çok uzak: kaydetme
             float s = Math.max(0, Math.min(laneLen, curS));
-            data.add(lane, s, d, side * lane * spacing + curOff, 0.9f);
+            data.add(lane, s, d, laneU[lane] + curOff, 0.9f);
             int k = Math.min(bSum[lane].length - 1, (int) (s / 0.1f));
             bSum[lane][k] += d; bCnt[lane][k]++;
             float a = Math.abs(d), thr = Math.max(2f, noise * 3);
@@ -464,15 +469,6 @@ public class ArActivity extends Activity implements SensorEventListener {
         boolean lost;
         @Override protected void onDraw(Canvas c) {
             float d = getResources().getDisplayMetrics().density, w = getWidth(), y = getHeight() * 0.68f;
-            if (lost && phase != CAMERA) return;
-            float g = Math.min(w * 0.2f, w * 0.78f / Math.max(1, nLanes - 1)), x0 = w / 2 - g * (nLanes - 1) / 2;
-            for (int i = 0; i < nLanes; i++) {
-                float x = x0 + i * g; boolean first = side > 0 ? i == 0 : i == nLanes - 1;
-                p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(9 * d); p.setColor(0x99000000);
-                c.drawOval(x - 26 * d, y - 16 * d, x + 26 * d, y + 16 * d, p);
-                p.setStrokeWidth(6 * d); p.setColor(first ? Ui.GOLD : Color.WHITE);
-                c.drawOval(x - 26 * d, y - 16 * d, x + 26 * d, y + 16 * d, p);
-            }
         }
     }
     float tx0, ty0, lastTx, lastTy;
@@ -485,13 +481,8 @@ public class ArActivity extends Activity implements SensorEventListener {
                 if (k > 0) touches.add(new float[]{k, x, y});
                 return true;
             }
-            if (phase == DRAWN) {   // sağa-sola: aralık, yukarı-aşağı: uzunluk
-                if (a == MotionEvent.ACTION_DOWN) { lastTx = x; lastTy = y; tx0 = x; ty0 = y; }
-                else if (a == MotionEvent.ACTION_MOVE) {
-                    float dx = x - lastTx, dy = y - lastTy; lastTx = x; lastTy = y;
-                    if (Math.abs(x - tx0) > Math.abs(y - ty0)) spacing = Math.max(0.15f, Math.min(1.5f, spacing + dx / v.getWidth() * 0.8f * side));
-                    else laneLen = Math.max(1f, Math.min(15f, laneLen - dy / v.getHeight() * 3f));
-                }
+            if (phase == DRAWN) {   // her dokunuş: o noktadan yeni bir hat
+                if (a == MotionEvent.ACTION_DOWN) touches.add(new float[]{4, x, y});
                 return true;
             }
             return false;
@@ -506,11 +497,12 @@ public class ArActivity extends Activity implements SensorEventListener {
             float d = getResources().getDisplayMetrics().density, w = getWidth(), h = getHeight();
             p.setStyle(Paint.Style.FILL); p.setColor(0xCC14100D); c.drawRoundRect(0, 0, w, h, 14 * d, 14 * d, p);
             int n = nLanes; float sp = spacing, L = laneLen;
-            float W = (n - 1) * sp + 1.0f, H = L + 1.2f, sc = Math.min((w - 12 * d) / W, (h - 12 * d) / H);
+            float lo = 0, hi = 0;
+            for (int i = 0; i < n; i++) { lo = Math.min(lo, laneU[i]); hi = Math.max(hi, laneU[i]); }
+            float mid = (lo + hi) / 2, W = hi - lo + 1.0f, H = L + 1.2f, sc = Math.min((w - 12 * d) / W, (h - 12 * d) / H);
             float cx = w / 2, by = h - 6 * d - 0.6f * sc;   // hatların başı
-            float span = (n - 1) * sp;
             for (int i = 0; i < n; i++) {
-                float u = side * i * sp, x = cx + (u - side * span / 2) * sc;
+                float u = laneU[i], x = cx + (u - mid) * sc;
                 boolean done = data != null && data.done[i], cur = phase == SCAN && i == lane;
                 p.setStrokeWidth(4 * d); p.setStyle(Paint.Style.STROKE);
                 p.setColor(done ? Ui.GREEN : cur ? Ui.GOLD : 0xCCFFFFFF);
@@ -521,7 +513,7 @@ public class ArActivity extends Activity implements SensorEventListener {
             if (camTrack) {
                 float px, pz; synchronized (camP) { px = camP[0] - O[0]; pz = camP[2] - O[2]; }
                 float u = px * Rv[0] + pz * Rv[2], s = px * D[0] + pz * D[2];
-                float x = cx + (u - side * span / 2) * sc, y = by - s * sc;
+                float x = cx + (u - mid) * sc, y = by - s * sc;
                 x = Math.max(4 * d, Math.min(w - 4 * d, x)); y = Math.max(4 * d, Math.min(h - 4 * d, y));
                 float hu = camF[0] * Rv[0] + camF[2] * Rv[2], hs = camF[0] * D[0] + camF[2] * D[2];
                 p.setStyle(Paint.Style.FILL); p.setColor(0xFF2E9BFF); c.drawCircle(x, y, 6 * d, p);
@@ -670,25 +662,26 @@ public class ArActivity extends Activity implements SensorEventListener {
         final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
         GroundRefView(Context c) { super(c); }
         @Override protected void onDraw(Canvas c) {
-            float w = getWidth(), cx = w / 2f, cy = getHeight() / 2f, R = w * 0.42f, d = getResources().getDisplayMetrics().density;
-            p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(R * 0.22f); p.setColor(0xCCEDEDF5);
+            float w = getWidth(), cx = w / 2f, cy = getHeight() / 2f, R = w * 0.34f, d = getResources().getDisplayMetrics().density;
+            p.setStyle(Paint.Style.FILL); p.setColor(0x66101010); c.drawCircle(cx, cy, R, p);
+            p.setStrokeCap(Paint.Cap.ROUND); p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(3 * d); p.setColor(0xCCFFFFFF);
             c.drawCircle(cx, cy, R, p);
-            float r = w * 0.17f;
-            p.setStyle(Paint.Style.FILL); p.setColor(0xF0101010); c.drawCircle(cx, cy, r, p);
-            p.setTextAlign(Paint.Align.CENTER);
+            for (int k = 0; k < 12; k++) {
+                double a = k * Math.PI / 6; float sx = (float) Math.sin(a), sy = (float) -Math.cos(a);
+                c.drawLine(cx + sx * R * .86f, cy + sy * R * .86f, cx + sx * R * .95f, cy + sy * R * .95f, p);
+            }
             if (mode == 1) {
-                p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(4 * d); p.setColor(0xFFFF9A3C);
-                c.drawArc(cx - r, cy - r, cx + r, cy + r, -90, 360 * progress, false, p);
-                p.setStyle(Paint.Style.FILL); p.setTextSize(15 * d); p.setColor(Color.WHITE);
-                c.drawText("Kalibrasyon", cx, cy + 5 * d, p);
-                c.drawText("Telefonu sabit tutun", cx, cy + R + R * 0.25f, p);
+                p.setStyle(Paint.Style.FILL); p.setColor(0x6628D846);
+                c.drawArc(cx - R, cy - R, cx + R, cy + R, -90, 360 * progress, true, p);
+                double a = progress * Math.PI * 2;
+                p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(6 * d); p.setColor(0xFFFF9A3C);
+                c.drawLine(cx, cy, cx + (float) Math.sin(a) * R * .9f, cy - (float) Math.cos(a) * R * .9f, p);
+                p.setStyle(Paint.Style.FILL); c.drawCircle(cx, cy, 8 * d, p);
             } else if (mode == 2) {
-                p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(5 * d); p.setColor(Ui.GREEN); c.drawCircle(cx, cy, r, p);
-                p.setStyle(Paint.Style.FILL); p.setFakeBoldText(true); p.setTextSize(r * 0.5f);
-                c.drawText(String.format(TR, "%.1f", value), cx, cy + r * 0.12f, p);
-                p.setTextSize(r * 0.24f); c.drawText("µT", cx, cy + r * 0.45f, p);
-                p.setFakeBoldText(false); p.setTextSize(r * 0.17f); p.setColor(0xFFCCCCCC);
-                c.drawText("Yürüyün", cx, cy + r * 0.72f, p);
+                p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(10 * d); p.setColor(Ui.GREEN);
+                c.drawCircle(cx, cy, R, p);
+                c.drawLine(cx - R * .35f, cy, cx - R * .08f, cy + R * .28f, p);
+                c.drawLine(cx - R * .08f, cy + R * .28f, cx + R * .4f, cy - R * .25f, p);
             }
         }
     }
@@ -799,13 +792,23 @@ public class ArActivity extends Activity implements SensorEventListener {
                 HitResult h = floorHit(fr, x, y);
                 if (h == null) { ui.post(() -> toast("Zemin bulunamadı: telefonu yerinde döndürmeyin, 1-2 adım yana ve ileri yürüyerek yavaşça gezdirin")); return; }
                 // nokta, ölçüm uygulamalarındaki gibi gerçek zemine çapa ile sabitlenir
-                if (anchor != null) anchor.detach();
-                anchor = h.createAnchor(); anchor0 = anchor.getPose();
+                clearAnchors();
+                anchor = h.createAnchor(); lanes.add(anchor); nLanes = 1; laneU[0] = laneW[0] = 0;
+                anchor0 = anchor.getPose();
                 float[] p = anchor0.getTranslation();
                 System.arraycopy(p, 0, P0, 0, 3); System.arraycopy(p, 0, P1, 0, 3);
                 P1l[0] = P1l[1] = P1l[2] = 0;
+                lastX = x; lastY = y;
                 phase = DRAG;
+            } else if (a == 4 && phase == DRAWN) {
+                if (nLanes >= MAX_LANES) return;
+                HitResult h = floorHit(fr, x, y);
+                if (h == null) { ui.post(() -> toast("Orada zemin bulunmadı")); return; }
+                lanes.add(h.createAnchor());
+                followAnchor();
+                ui.post(() -> Beeper.tone(1000, 70));
             } else if (a == 2 && phase == DRAG) {
+                lastX = x; lastY = y;
                 float[] p = rayFloor(x, y, P0[1]);
                 if (p != null && Math.hypot(p[0] - P0[0], p[2] - P0[2]) < 20) {
                     System.arraycopy(p, 0, P1, 0, 3);
@@ -816,39 +819,51 @@ public class ArActivity extends Activity implements SensorEventListener {
                 if (len < 0.5f) { phase = CAMERA; ui.post(() -> toast("Noktadan basılı tutup parmağınızı ileri doğru çekin")); return; }
                 laneLen = Math.round(len * 10) / 10f;
                 setFrame(P0, P1);
-                float[] dl = (anchor != null ? anchor.getPose() : anchor0).inverse().rotateVector(new float[]{D[0], 0, D[2]});
-                System.arraycopy(dl, 0, Dl, 0, 3);
+                // bitiş ucu da ayrı çapa: yön iki sabit noktadan okunur
+                HitResult eh = floorHit(fr, lastX, lastY);
+                endAnchor = eh != null ? eh.createAnchor() : session.createAnchor(Pose.makeTranslation(P1[0], P1[1], P1[2]));
                 phase = DRAWN;
                 ui.post(() -> Beeper.tone(1000, 70));
             }
         }
-        /** Çapa nereye düzeltildiyse hatlar da oraya: O ve D her karede çapadan */
-        void followAnchor() {
-            if (anchor == null || anchor.getTrackingState() != TrackingState.TRACKING) return;   // takip yoksa son yerinde kalır
-            Pose ap = anchor.getPose();
-            float[] o = ap.getTranslation(), d = ap.rotateVector(Dl);
-            float l = (float) Math.hypot(d[0], d[2]); if (l < 1e-4f) return;
-            System.arraycopy(o, 0, O, 0, 3);
-            D[0] = d[0] / l; D[1] = 0; D[2] = d[2] / l; Rv[0] = -D[2]; Rv[1] = 0; Rv[2] = D[0];
+        final java.util.ArrayList<Anchor> lanes = new java.util.ArrayList<>(); Anchor endAnchor; float lastX, lastY;
+        void clearAnchors() {
+            for (Anchor a : lanes) a.detach();
+            lanes.clear();
+            if (endAnchor != null) endAnchor.detach();
+            anchor = null; endAnchor = null;
         }
-        /** Gerçek zemin noktası: düzlem > derinlik ölçümü (tahmin yok) */
+        /** Her hat kendi çapasından okunur; yön ilk çizginin iki ucundan */
+        void followAnchor() {
+            if (anchor == null || endAnchor == null) return;
+            if (anchor.getTrackingState() == TrackingState.TRACKING && endAnchor.getTrackingState() == TrackingState.TRACKING) {
+                float[] o = anchor.getPose().getTranslation(), e = endAnchor.getPose().getTranslation();
+                float dx = e[0] - o[0], dz = e[2] - o[2], l = (float) Math.hypot(dx, dz);
+                if (l < 0.05f) return;
+                System.arraycopy(o, 0, O, 0, 3);
+                D[0] = dx / l; D[1] = 0; D[2] = dz / l; Rv[0] = -D[2]; Rv[1] = 0; Rv[2] = D[0];
+            }
+            // tarama başlamadan önce hatlar yürüme yönüne göre sıralanır
+            if (phase == DRAWN) java.util.Collections.sort(lanes, (p, q) -> Float.compare(side * across(p), side * across(q)));
+            int n = Math.min(lanes.size(), MAX_LANES);
+            for (int i = 0; i < n; i++) {
+                float[] t = lanes.get(i).getPose().getTranslation();
+                laneU[i] = across(lanes.get(i));
+                laneW[i] = (t[0] - O[0]) * D[0] + (t[2] - O[2]) * D[2];
+            }
+            if (n > 0) nLanes = n;
+        }
+        float across(Anchor a) {
+            float[] t = a.getPose().getTranslation();
+            return (t[0] - O[0]) * Rv[0] + (t[2] - O[2]) * Rv[2];
+        }
+        /** Sadece gerçek zemin düzlemi (tahmin yok) */
         HitResult floorHit(Frame fr, float x, float y) {
-            HitResult depth = null;
             for (HitResult h : fr.hitTest(x, y)) {
                 Trackable t = h.getTrackable();
-                if (t instanceof Plane) {
-                    Plane pl = (Plane) t;
-                    if (pl.getType() == Plane.Type.HORIZONTAL_UPWARD_FACING && pl.isPoseInPolygon(h.getHitPose())) return h;
-                } else if (t instanceof DepthPoint && depth == null) {
-                    if (camY - h.getHitPose().ty() > 0.2f && h.getDistance() < 6f) depth = h;
-                }
+                if (t instanceof Plane && ((Plane) t).getType() == Plane.Type.HORIZONTAL_UPWARD_FACING
+                        && ((Plane) t).isPoseInPolygon(h.getHitPose())) return h;
             }
-            if (depth != null) return depth;
-            // ölçüm uygulamalarındaki gibi: düzlem henüz yoksa hemen yaklaşık zemine koy, ARCore zemini bulunca çapa kendiliğinden düzelir
-            try {
-                for (HitResult h : fr.hitTestInstantPlacement(x, y, approxDist(x, y)))
-                    if (h.getTrackable() instanceof InstantPlacementPoint) return h;
-            } catch (Throwable ignored) { }
             return null;
         }
         /** Dokunulan ışın boyunca, 1,2 m yükseklikteki zemine yaklaşık uzaklık (m) */
@@ -924,10 +939,10 @@ public class ArActivity extends Activity implements SensorEventListener {
             float[][] bs = bSum; int[][] bc = bCnt; ScanData d = data;
             float R = Math.max(3f, noise * 4);
             for (int i = 0; i < n; i++) {
-                float u = side * i * spacing;
-                quadUV(u - hw - .014f, 0, u + hw + .014f, len, .002f, .08f, .08f, .08f, .75f);
-                quadUV(u - hw, 0, u + hw, len, .003f, 1, 1, 1, .9f);
-                arrow(u, len, .004f, 1, 1, 1, .95f);
+                float u = laneU[i], w0 = laneW[i];
+                quadUV(u - hw - .014f, w0, u + hw + .014f, w0 + len, .002f, .08f, .08f, .08f, .75f);
+                quadUV(u - hw, w0, u + hw, w0 + len, .003f, 1, 1, 1, .9f);
+                arrow(u, w0 + len, .004f, 1, 1, 1, .95f);
                 if (bs != null && bc != null && i < bs.length && phase == SCAN) {
                     boolean cur = i == lane && laneState == WALK;
                     if (d != null && (d.done[i] || cur)) {
@@ -935,15 +950,15 @@ public class ArActivity extends Activity implements SensorEventListener {
                         for (int k = 0; k < bs[i].length && k * 0.1f < top; k++) {
                             if (bc[i][k] > 0) last = bs[i][k] / bc[i][k];
                             int col = ScanData.color(last, R);
-                            quadUV(u - hw - .008f, k * .1f, u + hw + .008f, Math.min(top, (k + 1) * .1f), .005f, Color.red(col) / 255f, Color.green(col) / 255f, Color.blue(col) / 255f, .95f);
+                            quadUV(u - hw - .008f, w0 + k * .1f, u + hw + .008f, w0 + Math.min(top, (k + 1) * .1f), .005f, Color.red(col) / 255f, Color.green(col) / 255f, Color.blue(col) / 255f, .95f);
                         }
                     }
                 }
                 float rr = 1, rg = 1, rb = 1;
-                if ((phase == DRAWN && i == 0) || (phase == SCAN && i == lane && laneState != WALK)) { rr = .95f; rg = .76f; rb = .3f; }
+                if ( (phase == SCAN && i == lane && laneState != WALK)) { rr = .95f; rg = .76f; rb = .3f; }
                 if (phase == SCAN && i == lane && laneState == WALK) { rr = .16f; rg = .85f; rb = .27f; }
                 if (d != null && d.done[i]) { rr = .16f; rg = .85f; rb = .27f; }
-                ring(u, 0, .14f, .19f, .006f, rr, rg, rb, 1f);
+                ring(u, w0, .07f, .11f, .006f, rr, rg, rb, 1f);
             }
             // telefonun yerdeki izdüşümü: "buradasınız"
             float px, pz; synchronized (camP) { px = camP[0]; pz = camP[2]; }
@@ -953,13 +968,13 @@ public class ArActivity extends Activity implements SensorEventListener {
         void drawHeat() {
             ScanData d = data; if (d == null || d.grid == null) return;
             int n = d.nLanes, cols = n * 3, rws = Math.max(2, Math.min(60, d.rows));
-            float W = d.width(), sp = d.spacing, uMin = d.side > 0 ? -sp / 2 : -(W - sp / 2), R = d.range(1f), L = d.length;
+            float sp = d.spacing, R = d.range(1f), L = d.length;
             for (int ci = 0; ci < cols; ci++) for (int rj = 0; rj < rws; rj++) {
-                float x0 = uMin + W * ci / cols, x1 = uMin + W * (ci + 1) / cols, w0 = L * rj / rws, w1 = L * (rj + 1) / rws;
+                int l = d.laneAtCol(ci / 3);
+                float x0 = laneU[l] - sp / 2 + sp * (ci % 3) / 3, x1 = x0 + sp / 3, w0 = L * rj / rws, w1 = L * (rj + 1) / rws;
                 int col = ScanData.color(d.at((ci + .5f) / cols * n - .5f, (rj + .5f) / rws * (d.rows - 1)), R);
-                quadUV(x0, w0, x1, w1, .003f, Color.red(col) / 255f, Color.green(col) / 255f, Color.blue(col) / 255f, .65f);
+                quadUV(x0, laneW[l] + w0, x1, laneW[l] + w1, .003f, Color.red(col) / 255f, Color.green(col) / 255f, Color.blue(col) / 255f, .65f);
             }
-            for (int k = 0; k <= n; k++) { float x = uMin + W * k / n; quadUV(x - .006f, 0, x + .006f, L, .005f, 1, 1, 1, .9f); }
         }
 
         void quadUV(float u0, float w0, float u1, float w1, float h, float r, float g, float b, float a) {
