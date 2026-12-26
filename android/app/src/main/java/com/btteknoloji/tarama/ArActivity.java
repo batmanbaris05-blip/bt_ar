@@ -68,6 +68,9 @@ public class ArActivity extends Activity implements SensorEventListener {
     VoiceCommands voice; boolean voiceWanted = true;
     // ---- durum
     volatile int phase = CAMERA; volatile int lane = 0, laneState = WAIT_CAL; volatile boolean paused; boolean calibrated;
+    // çizgiden önce zemini tanıma: telefon alana doğru tutulur, halka dolunca "HAZIR"
+    volatile boolean ready; volatile float warm; long warmT, warmStart, readyAt;
+    static final float WARM_MS = 6000;
     volatile boolean camTrack; volatile String dbg = "", camInfo = "";
     final float[] camP = new float[3], camF = {0, 0, -1};
     // hat geometrisi (dünya koordinatı): O = 1. hattın başı (zeminde), D = ileri, Rv = sağ
@@ -222,8 +225,24 @@ public class ArActivity extends Activity implements SensorEventListener {
         segR.setBackground(s < 0 ? Ui.pill(this, Ui.GOLD, 0) : null); segR.setTextColor(s < 0 ? 0xFF04181B : Color.WHITE);
         hint.invalidate();
     }
+    void resetWarm() { ready = false; warm = 0; warmT = 0; warmStart = 0; }
+    /** Kamera zemine bakıyor ve takip sürüyorken dolar. Zemin küçük görünse de 20 sn sonra hazır sayılır. */
+    void warmUp(Frame fr, long now) {
+        long dt = warmT == 0 ? 0 : Math.min(200, now - warmT); warmT = now;
+        if (lookDown > -0.35f) return;
+        HitResult h = floorHit(fr, vw * 0.5f, vh * 0.6f);
+        if (h == null) return;
+        if (warmStart == 0) warmStart = now;
+        Plane pl = (Plane) h.getTrackable();
+        boolean wide = pl.getExtentX() * pl.getExtentZ() >= 0.8f;
+        warm = Math.min(wide ? 1f : 0.9f, warm + dt / WARM_MS);
+        if (warm >= 1f || (warm >= 0.9f && now - warmStart >= 20000)) {
+            warm = 1f; ready = true; readyAt = now;
+            ui.post(() -> { Beeper.tone(1320, 200); vib(120); say("Hazır"); });
+        }
+    }
     void retake() { if (phase >= SCAN) return; phase = CAMERA; }
-    void newScan() { data = null; bSum = null; bCnt = null; lane = 0; laneState = WAIT_CAL; paused = false; phase = CAMERA; }
+    void newScan() { resetWarm(); data = null; bSum = null; bCnt = null; lane = 0; laneState = WAIT_CAL; paused = false; phase = CAMERA; }
 
     // =================================================================== ARCore ayar modları (takip yüzdesini canlı karşılaştırmak için)
     static final String[] MODES = {"varsayılan", "odak otomatik", "derinlik kapalı", "görüntü sabitleme (EIS)", "odak otomatik + derinlik kapalı", "sade (ARCore varsayılanı)"};
@@ -487,7 +506,25 @@ public class ArActivity extends Activity implements SensorEventListener {
         @Override public boolean onTouchEvent(MotionEvent e) { return false; }
         boolean lost;
         @Override protected void onDraw(Canvas c) {
-            float d = getResources().getDisplayMetrics().density, w = getWidth(), y = getHeight() * 0.68f;
+            if (phase != CAMERA) return;
+            long since = SystemClock.elapsedRealtime() - readyAt;
+            if (ready && since > 2000) return;
+            float d = getResources().getDisplayMetrics().density, cx = getWidth() / 2f, cy = getHeight() * 0.42f, R = 74 * d;
+            p.setStyle(Paint.Style.FILL); p.setColor(0x99020A0E); c.drawCircle(cx, cy, R * 1.12f, p);
+            p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(10 * d); p.setColor(0x55FFFFFF); c.drawCircle(cx, cy, R, p);
+            p.setStrokeCap(Paint.Cap.ROUND); p.setColor(ready ? Ui.GREEN : Ui.GOLD);
+            c.drawArc(cx - R, cy - R, cx + R, cy + R, -90, 360 * (ready ? 1f : warm), false, p);
+            p.setStrokeCap(Paint.Cap.BUTT);
+            p.setStyle(Paint.Style.FILL); p.setTextAlign(Paint.Align.CENTER); p.setTypeface(Ui.font(getContext(), true));
+            p.setColor(Color.WHITE); p.setTextSize((ready ? 32 : 30) * d);
+            c.drawText(ready ? "HAZIR" : "%" + Math.round(warm * 100), cx, cy + 11 * d, p);
+            if (!ready) {
+                String t = lost ? "Zemine doğru tutun" : warm < 0.4f ? "Zemine doğru sabit tutun"
+                        : warm < 0.7f ? "Hafifçe sağa çevirin" : "Hafifçe sola çevirin";
+                p.setTextSize(17 * d); p.setShadowLayer(4 * d, 0, 0, Color.BLACK);
+                c.drawText(t, cx, cy + R + 36 * d, p);
+                p.clearShadowLayer();
+            }
         }
     }
     float tx0, ty0, lastTx, lastTy;
@@ -774,7 +811,8 @@ public class ArActivity extends Activity implements SensorEventListener {
             dbg = "Takip %" + trackPct + " · " + fps + " fps · kopma: " + topReason + "\n" + camInfo;
             if (!tr) {
                 if (camTrack && phase >= DRAG && phase != RESULT) { bn = 0; drawLanes(phase == DRAG ? laneLen : laneLen); flush(); }
-                if (!camTrack) touches.clear();
+                if (!camTrack) { touches.clear(); if (!ready) { warm = 0; warmStart = 0; } }
+                warmT = 0;
                 return;   // kısa kopmada dokunuşlar kuyrukta bekler
             }
             float[] t = cam.getPose().getTranslation(); camY = t[1];
@@ -786,6 +824,7 @@ public class ArActivity extends Activity implements SensorEventListener {
             android.opengl.Matrix.multiplyMM(vp, 0, proj, 0, view, 0);
             android.opengl.Matrix.invertM(inv, 0, vp, 0);
 
+            if (!ready && phase == CAMERA) warmUp(fr, now);
             float[] tc; while ((tc = touches.poll()) != null) onTouch(fr, (int) tc[0], tc[1], tc[2]);
 
             bn = 0;
@@ -813,6 +852,7 @@ public class ArActivity extends Activity implements SensorEventListener {
         Anchor anchor; Pose anchor0; final float[] Dl = new float[3]; final float[] P1l = new float[3];   // P1l: bitiş ucu, çapaya göre
         void onTouch(Frame fr, int a, float x, float y) {
             if (a == 1 && phase == CAMERA) {
+                if (!ready) { ui.post(() -> toast("Önce \"HAZIR\" yazmasını bekleyin")); return; }
                 if (lookDown > -0.35f) { ui.post(() -> toast("Telefonu yere doğru eğin (ekranda zemin görünsün), sonra basın")); return; }
                 HitResult h = floorHit(fr, x, y);
                 if (h == null) { ui.post(() -> toast("Zemin bulunamadı: telefonu yerinde döndürmeyin, 1-2 adım yana ve ileri yürüyerek yavaşça gezdirin")); return; }
