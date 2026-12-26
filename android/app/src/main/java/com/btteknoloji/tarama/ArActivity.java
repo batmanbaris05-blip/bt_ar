@@ -573,7 +573,7 @@ public class ArActivity extends Activity implements SensorEventListener {
         } else if (word(t, "başla", "basla", "start") && phase == SCAN && laneState == GOTO) {
             c = "Başla"; startWalk();
         } else if (word(t, "bitti", "sonraki", "geç", "gec", "atla")) {
-            if (phase == SCAN && laneState == WALK) { c = "Hat bitti"; endLane("sesli komut"); }
+            if (phase == SCAN && laneState == WALK && maxS >= laneLen * 0.5f) { c = "Hat bitti"; endLane("sesli komut"); }   // yürünmeden sesle bitmez
         } else if (word(t, "dur", "bekle", "duraklat", "stop")) {
             if (phase == SCAN && laneState == WALK) { c = "Dur"; setPaused(true); }
         } else if (word(t, "devam", "başla", "basla", "start")) {
