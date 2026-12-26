@@ -77,6 +77,7 @@ public class ArActivity extends Activity implements SensorEventListener {
     final float[] O = new float[3], D = {0, 0, -1}, Rv = {1, 0, 0};
     volatile float curS, curOff, maxS, progress;
     long lastStepT;
+    volatile long lastPoseT;      // son geçerli kamera konumu: eskiyse ölçüm kaydedilmez
     ScanData data;
     volatile float[][] bSum; volatile int[][] bCnt;      // canlı renkler için 10 cm'lik kutular
     long lastWarn;
@@ -331,22 +332,24 @@ public class ArActivity extends Activity implements SensorEventListener {
         onRing = false; ringSince = 0;
         laneState = WALK; paused = false; maxS = 0; progress = 0;
         maxS = Math.max(0, Math.min(curS, RING_R)); lastStepT = SystemClock.elapsedRealtime();
-        Beeper.tone(1200, 150); vib(80);
+        Beeper.tone(1200, 150);
         say("Yürüyün");
     }
     static final float RING_R = 0.18f;          // halkanın dış yarıçapı kadar (m)
     /** Kameranın (telefonun) konumundan: bu hattaki ilerleme ve yana sapma (metre) */
     void laneCoords() {
         float x, z; synchronized (camP) { x = camP[0]; z = camP[2]; }
-        float u = laneU[lane], w0 = laneW[lane];
-        float sx = O[0] + Rv[0] * u + D[0] * w0, sz = O[2] + Rv[2] * u + D[2] * w0;
-        curS = (x - sx) * D[0] + (z - sz) * D[2];
-        curOff = (x - sx) * Rv[0] + (z - sz) * Rv[2];
+        synchronized (O) {
+            float u = laneU[lane], w0 = laneW[lane];
+            float sx = O[0] + Rv[0] * u + D[0] * w0, sz = O[2] + Rv[2] * u + D[2] * w0;
+            curS = (x - sx) * D[0] + (z - sz) * D[2];
+            curOff = (x - sx) * Rv[0] + (z - sz) * Rv[2];
+        }
     }
     void endLane(String why) {
         if (phase != SCAN || laneState != WALK) return;
         data.done[lane] = true;
-        Beeper.tone(1500, 160); vib(250);
+        Beeper.tone(1500, 160);
         int ln = lane + 1;
         toast("Hat " + ln + " bitti: " + why);
         lane++; progress = 0; maxS = 0;
@@ -405,7 +408,7 @@ public class ArActivity extends Activity implements SensorEventListener {
                 if (curS > maxS) maxS = Math.min(curS, maxS + can);
                 progress = Math.max(0, Math.min(1f, maxS / laneLen));
                 if (maxS >= laneLen) endLane("yürüyüş tamam");
-                else if (Math.abs(curOff) > Math.max(0.25f, spacing * 0.6f) && now - lastWarn > 2500) { lastWarn = now; vib(60); }
+                else if (Math.abs(curOff) > Math.max(0.25f, spacing * 0.6f) && now - lastWarn > 2500) { lastWarn = now; Beeper.tone(400, 80); }
             } else if (laneState == GOTO) {
                 float hd = camF[0] * D[0] + camF[2] * D[2];
                 // halka yeşile döner; üstünde yarım saniyeden biraz uzun durunca yürüme başlar
@@ -466,7 +469,7 @@ public class ArActivity extends Activity implements SensorEventListener {
         lastRead = now;
         smooth = filt.add(t); has = true;
         if (refCollecting) synchronized (refList) { refList.add(smooth); }
-        if (phase == SCAN && laneState == WALK && !paused && camTrack && !Float.isNaN(base) && now - lastSample >= 40) {
+        if (phase == SCAN && laneState == WALK && !paused && camTrack && now - lastPoseT <= 150 && !Float.isNaN(base) && now - lastSample >= 40) {
             lastSample = now;
             float d = smooth - base;
             laneCoords();
@@ -784,7 +787,7 @@ public class ArActivity extends Activity implements SensorEventListener {
             warm = Math.min(wide ? 1f : 0.9f, warm + dt / WARM_MS);
             if (warm >= 1f || (warm >= 0.9f && now - warmStart >= 20000)) {
                 warm = 1f; ready = true; readyAt = now;
-                ui.post(() -> { Beeper.tone(1320, 200); vib(120); say("Hazır"); });
+                ui.post(() -> { Beeper.tone(1320, 200); say("Hazır"); });
             }
         }
         void frame() throws Exception {
@@ -809,7 +812,7 @@ public class ArActivity extends Activity implements SensorEventListener {
             com.google.ar.core.Camera cam = fr.getCamera();
             boolean tr = cam.getTrackingState() == TrackingState.TRACKING;
             if (sameFrame) tr = lastTr; lastTr = tr;
-            if (tr) { lastOk = now; okFrames++; }
+            if (tr) { lastOk = now; okFrames++; if (!sameFrame) lastPoseT = now; }
             else {
                 lastReason = cam.getTrackingState().name() + "/" + cam.getTrackingFailureReason().name();
                 Integer c0 = reasons.get(lastReason); reasons.put(lastReason, c0 == null ? 1 : c0 + 1);
@@ -895,15 +898,11 @@ public class ArActivity extends Activity implements SensorEventListener {
         }
         final java.util.ArrayList<Anchor> lanes = new java.util.ArrayList<>(); Anchor endAnchor; float lastX, lastY;
         int builtSide, builtCount; float builtSpacing;
-        /** İlk çizgiden, seçilen sayı ve aralıkla bütün hatlar; her biri kendi çapasında */
+        /** İlk çizgiden, seçilen sayı ve aralıkla bütün hatlar; hepsi ilk çizginin iki çapasına bağlı */
         void buildLanes() {
             for (Anchor a : lanes) if (a != anchor) a.detach();
             lanes.clear(); lanes.add(anchor);
             builtSide = side; builtCount = wantLanes; builtSpacing = spacing;
-            for (int i = 1; i < builtCount; i++) {
-                float u = builtSide * i * builtSpacing;
-                lanes.add(session.createAnchor(Pose.makeTranslation(O[0] + Rv[0] * u, O[1], O[2] + Rv[2] * u)));
-            }
             nLanes = builtCount;
             for (int i = 0; i < nLanes; i++) { laneU[i] = builtSide * i * builtSpacing; laneW[i] = 0; }
         }
@@ -913,29 +912,18 @@ public class ArActivity extends Activity implements SensorEventListener {
             if (endAnchor != null) endAnchor.detach();
             anchor = null; endAnchor = null;
         }
-        /** Her hat kendi çapasından okunur; yön ilk çizginin iki ucundan */
+        /** Başlangıç ve yön ilk çizginin iki ucundan; yan hatlar buna göre sabit aralıkla */
         void followAnchor() {
             if (anchor == null || endAnchor == null) return;
             if (anchor.getTrackingState() == TrackingState.TRACKING && endAnchor.getTrackingState() == TrackingState.TRACKING) {
                 float[] o = anchor.getPose().getTranslation(), e = endAnchor.getPose().getTranslation();
                 float dx = e[0] - o[0], dz = e[2] - o[2], l = (float) Math.hypot(dx, dz);
                 if (l < 0.05f) return;
-                System.arraycopy(o, 0, O, 0, 3);
-                D[0] = dx / l; D[1] = 0; D[2] = dz / l; Rv[0] = -D[2]; Rv[1] = 0; Rv[2] = D[0];
+                synchronized (O) {
+                    System.arraycopy(o, 0, O, 0, 3);
+                    D[0] = dx / l; D[1] = 0; D[2] = dz / l; Rv[0] = -D[2]; Rv[1] = 0; Rv[2] = D[0];
+                }
             }
-            // tarama başlamadan önce hatlar yürüme yönüne göre sıralanır
-            if (phase == DRAWN) java.util.Collections.sort(lanes, (p, q) -> Float.compare(side * across(p), side * across(q)));
-            int n = Math.min(lanes.size(), MAX_LANES);
-            for (int i = 0; i < n; i++) {
-                float[] t = lanes.get(i).getPose().getTranslation();
-                laneU[i] = across(lanes.get(i));
-                laneW[i] = (t[0] - O[0]) * D[0] + (t[2] - O[2]) * D[2];
-            }
-            if (n > 0) nLanes = n;
-        }
-        float across(Anchor a) {
-            float[] t = a.getPose().getTranslation();
-            return (t[0] - O[0]) * Rv[0] + (t[2] - O[2]) * Rv[2];
         }
         /** Sadece gerçek zemin düzlemi (tahmin yok) */
         HitResult floorHit(Frame fr, float x, float y) {
@@ -964,9 +952,11 @@ public class ArActivity extends Activity implements SensorEventListener {
         /** Hat çerçevesini sabitle: O = 1. hattın başı, D = ileri, Rv = sağ */
         void setFrame(float[] a, float[] b) {
             float dx = b[0] - a[0], dz = b[2] - a[2], l = (float) Math.hypot(dx, dz);
-            if (l > 0.02f) { D[0] = dx / l; D[1] = 0; D[2] = dz / l; }
-            Rv[0] = -D[2]; Rv[1] = 0; Rv[2] = D[0];
-            System.arraycopy(a, 0, O, 0, 3);
+            synchronized (O) {
+                if (l > 0.02f) { D[0] = dx / l; D[1] = 0; D[2] = dz / l; }
+                Rv[0] = -D[2]; Rv[1] = 0; Rv[2] = D[0];
+                System.arraycopy(a, 0, O, 0, 3);
+            }
         }
         /** Dokunulan yerin zemindeki noktası: düzlem > derinlik ölçümü > telefonun 1 m altı */
         float[] floorAt(Frame fr, float x, float y) {
