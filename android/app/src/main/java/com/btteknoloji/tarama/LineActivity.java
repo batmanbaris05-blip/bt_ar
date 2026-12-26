@@ -276,7 +276,7 @@ public class LineActivity extends Activity implements GLSurfaceView.Renderer {
                 StringBuilder all = new StringBuilder("Sonuçlar:");
                 for (java.util.Map.Entry<Integer, Integer> r : results.entrySet())
                     all.append("  ").append(r.getKey()).append("=%").append(r.getValue());
-                String text = step + "\n" + cfgName + "\nTakip %" + pct + "  ·  Kopma: " + reason + "\n" + all
+                String text = "Sürüm 1.2\n" + step + "\n" + cfgName + "\nTakip %" + pct + "  ·  Kopma: " + reason + "\n" + all
                         + (warn.isEmpty() ? "" : "\n" + warn);
                 runOnUiThread(() -> info.setText(text));
             }
