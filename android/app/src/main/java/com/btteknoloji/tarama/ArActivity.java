@@ -43,7 +43,8 @@ public class ArActivity extends Activity implements SensorEventListener {
     static String f(String fmt, Object... a) { return String.format(TR, fmt, a); }
 
     // ---- ayarlar
-    volatile int nLanes = 1, side = 1;
+    volatile int nLanes = 1, side = 1; volatile int wantLanes = 4;   // ayarlarda seçilen hat sayısı
+   
     static final int MAX_LANES = 20;
     final float[] laneU = new float[MAX_LANES], laneW = new float[MAX_LANES];   // her hattın yana ve ileri başlangıcı (m)
     volatile float spacing = 0.5f, laneLen = 3f; float stepLen = 0.55f;
@@ -204,8 +205,8 @@ public class ArActivity extends Activity implements SensorEventListener {
     void toast(String s) { Toast.makeText(this, s, Toast.LENGTH_SHORT).show(); }
 
     void settings() {
-        new SettingsSheet(this, nLanes, spacing, laneLen, stepLen, guideOn, beepOn, (n, sp, len, stp, g, bp) -> {
-            laneLen = len; stepLen = stp; guideOn = g; beepOn = bp;
+        new SettingsSheet(this, wantLanes, spacing, laneLen, stepLen, guideOn, beepOn, (n, sp, len, stp, g, bp) -> {
+            wantLanes = Math.max(1, Math.min(MAX_LANES, n)); spacing = sp; laneLen = len; stepLen = stp; guideOn = g; beepOn = bp;
         }).show();
     }
     void setSide(int s) {
@@ -423,7 +424,8 @@ public class ArActivity extends Activity implements SensorEventListener {
         if (mag == null) s = "Bu telefonda manyetik sensör yok";
         if (r.isEmpty() && ph >= DRAG) r = f("%.1f m\n%d cm ara", laneLen, Math.round(spacing * 100));
         if (now - lastTextUpd > 250) { lastTextUpd = now; setT(statusTxt, s); setT(lenTxt, r); setT(dbgTxt, dbg); }
-        setT(pillHat, f("Hat %d / %d", Math.min(nLanes, lane + 1), nLanes) + (ph <= DRAWN ? "  ›" : ""));
+        int total = ph < DRAWN ? wantLanes : nLanes;
+        setT(pillHat, f("Hat %d / %d", Math.min(total, lane + 1), total) + (ph <= DRAWN ? "  ›" : ""));
         hint.setVisibility(ph == CAMERA || (!camTrack && ph != RESULT) ? View.VISIBLE : View.GONE);
         hint.lost = !camTrack; hint.invalidate();
         retakeBtn.setVisibility(ph == DRAWN ? View.VISIBLE : View.INVISIBLE);
@@ -480,10 +482,6 @@ public class ArActivity extends Activity implements SensorEventListener {
             if (phase == CAMERA || phase == DRAG) {
                 int k = a == MotionEvent.ACTION_DOWN ? 1 : a == MotionEvent.ACTION_MOVE ? 2 : (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) ? 3 : 0;
                 if (k > 0) touches.add(new float[]{k, x, y});
-                return true;
-            }
-            if (phase == DRAWN) {   // her dokunuş: o noktadan yeni bir hat
-                if (a == MotionEvent.ACTION_DOWN) touches.add(new float[]{4, x, y});
                 return true;
             }
             return false;
@@ -763,6 +761,7 @@ public class ArActivity extends Activity implements SensorEventListener {
             bn = 0;
             int ph = phase;
             // tahmini zemin kullanıldıysa gerçek zemin bulununca yükseklik bir kez düzeltilir
+            if (ph == DRAWN && anchor != null && (builtSide != side || builtCount != wantLanes || builtSpacing != spacing)) buildLanes();
             if (ph >= DRAWN) followAnchor();
             if (ph == DRAG && anchor != null && anchor.getTrackingState() == TrackingState.TRACKING) {
                 // çizgiyi uzatırken de iki uç çapadan okunur: ARCore dünyayı düzeltse bile çizgi zeminde sabit kalır
@@ -796,13 +795,6 @@ public class ArActivity extends Activity implements SensorEventListener {
                 P1l[0] = P1l[1] = P1l[2] = 0;
                 lastX = x; lastY = y;
                 phase = DRAG;
-            } else if (a == 4 && phase == DRAWN) {
-                if (nLanes >= MAX_LANES) return;
-                HitResult h = floorHit(fr, x, y);
-                if (h == null) { ui.post(() -> toast("Orada zemin bulunmadı")); return; }
-                lanes.add(h.createAnchor());
-                followAnchor();
-                ui.post(() -> Beeper.tone(1000, 70));
             } else if (a == 2 && phase == DRAG) {
                 lastX = x; lastY = y;
                 float[] p = rayFloor(x, y, P0[1]);
@@ -818,11 +810,25 @@ public class ArActivity extends Activity implements SensorEventListener {
                 // bitiş ucu da ayrı çapa: yön iki sabit noktadan okunur
                 HitResult eh = floorHit(fr, lastX, lastY);
                 endAnchor = eh != null ? eh.createAnchor() : session.createAnchor(Pose.makeTranslation(P1[0], P1[1], P1[2]));
+                buildLanes();
                 phase = DRAWN;
                 ui.post(() -> Beeper.tone(1000, 70));
             }
         }
         final java.util.ArrayList<Anchor> lanes = new java.util.ArrayList<>(); Anchor endAnchor; float lastX, lastY;
+        int builtSide, builtCount; float builtSpacing;
+        /** İlk çizgiden, seçilen sayı ve aralıkla bütün hatlar; her biri kendi çapasında */
+        void buildLanes() {
+            for (Anchor a : lanes) if (a != anchor) a.detach();
+            lanes.clear(); lanes.add(anchor);
+            builtSide = side; builtCount = wantLanes; builtSpacing = spacing;
+            for (int i = 1; i < builtCount; i++) {
+                float u = builtSide * i * builtSpacing;
+                lanes.add(session.createAnchor(Pose.makeTranslation(O[0] + Rv[0] * u, O[1], O[2] + Rv[2] * u)));
+            }
+            nLanes = builtCount;
+            for (int i = 0; i < nLanes; i++) { laneU[i] = builtSide * i * builtSpacing; laneW[i] = 0; }
+        }
         void clearAnchors() {
             for (Anchor a : lanes) a.detach();
             lanes.clear();
