@@ -76,7 +76,7 @@ public class ArActivity extends Activity implements SensorEventListener {
     // hat geometrisi (dünya koordinatı): O = 1. hattın başı (zeminde), D = ileri, Rv = sağ
     final float[] O = new float[3], D = {0, 0, -1}, Rv = {1, 0, 0};
     volatile float curS, curOff, maxS, progress;
-    float walked, lastS; long lastStepT;     // yalnız adım adım ilerleme sayılır, konum sıçraması sayılmaz
+    long lastStepT;
     ScanData data;
     volatile float[][] bSum; volatile int[][] bCnt;      // canlı renkler için 10 cm'lik kutular
     long lastWarn;
@@ -330,7 +330,7 @@ public class ArActivity extends Activity implements SensorEventListener {
         if (Math.hypot(curS, curOff) > RING_R) { toast("Halkanın tam üstüne gelin"); return; }
         onRing = false; ringSince = 0;
         laneState = WALK; paused = false; maxS = 0; progress = 0;
-        walked = Math.max(0, curS); lastS = curS; lastStepT = SystemClock.elapsedRealtime();
+        maxS = Math.max(0, Math.min(curS, RING_R)); lastStepT = SystemClock.elapsedRealtime();
         Beeper.tone(1200, 150); vib(80);
         say("Yürüyün");
     }
@@ -400,10 +400,9 @@ public class ArActivity extends Activity implements SensorEventListener {
         if (ph == SCAN && camTrack) {
             laneCoords();
             if (laneState == WALK && !paused) {
-                float ds = curS - lastS, can = 0.1f + 2f * (now - lastStepT) / 1000f;   // en çok 2 m/sn yürünür
-                lastS = curS; lastStepT = now;
-                if (Math.abs(ds) <= can) walked += ds;
-                if (walked > maxS) maxS = walked;
+                // konumu en çok 1,5 m/sn ile izler: ani sıçrama hattı doldurmaz, geride de kalmaz
+                float can = 1.5f * Math.min(200, now - lastStepT) / 1000f; lastStepT = now;
+                if (curS > maxS) maxS = Math.min(curS, maxS + can);
                 progress = Math.max(0, Math.min(1f, maxS / laneLen));
                 if (maxS >= laneLen) endLane("yürüyüş tamam");
                 else if (Math.abs(curOff) > Math.max(0.25f, spacing * 0.6f) && now - lastWarn > 2500) { lastWarn = now; vib(60); }
@@ -810,7 +809,7 @@ public class ArActivity extends Activity implements SensorEventListener {
             camTrack = now - lastOk < 800;
             dbg = "Takip %" + trackPct + " · " + fps + " fps · kopma: " + topReason + "\n" + camInfo;
             if (!tr) {
-                if (camTrack && phase >= DRAG && phase != RESULT) { bn = 0; drawLanes(phase == DRAG ? laneLen : laneLen); flush(); }
+                // takip yokken çizgi çizilmez: eski kamera açısıyla çizilen çizgi ekrana yapışıp sizinle yürür
                 if (!camTrack) { touches.clear(); if (!ready) { warm = 0; warmStart = 0; } }
                 warmT = 0;
                 return;   // kısa kopmada dokunuşlar kuyrukta bekler
