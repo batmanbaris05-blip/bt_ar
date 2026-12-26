@@ -192,6 +192,8 @@ public class ArActivity extends Activity implements SensorEventListener {
         voice = new VoiceCommands(this, new VoiceCommands.Listener() {
             public void onHeard(String t) { onVoice(t); }
             public boolean isTalking() { return tts != null && tts.isSpeaking(); }
+            // teşhis satırı: dinliyor mu, ne duydu, hangi hata
+            public void onStatus(String st) { heardTxt.setText(st); heardTxt.setVisibility(View.VISIBLE); }
         });
         ui.post(uiTick);
         ui.post(this::settings);
@@ -533,7 +535,7 @@ public class ArActivity extends Activity implements SensorEventListener {
     void vib(long ms) { Vibrator v = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE); if (v != null) v.vibrate(ms); }
 
     void toggleVoice() {
-        if (voice.isOn()) { voiceWanted = false; voice.stop(); micBtn.setOff(true); toast("Sesli komut kapalı"); return; }
+        if (voice.isOn()) { voiceWanted = false; voice.stop(); micBtn.setOff(true); heardTxt.setVisibility(View.GONE); toast("Sesli komut kapalı"); return; }
         voiceWanted = true;
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, 2); return;
@@ -570,8 +572,7 @@ public class ArActivity extends Activity implements SensorEventListener {
         }
         if (c == null) return;
         Beeper.tone(1000, 60);
-        heardTxt.setText("🎤 " + c); heardTxt.setVisibility(View.GONE);
-        ui.removeCallbacks(hideHeard); ui.postDelayed(hideHeard, 2000);
+        heardTxt.setText("🎤 " + c); heardTxt.setVisibility(View.VISIBLE);
     }
     final Runnable hideHeard = () -> heardTxt.setVisibility(View.GONE);
 
