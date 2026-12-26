@@ -226,21 +226,6 @@ public class ArActivity extends Activity implements SensorEventListener {
         hint.invalidate();
     }
     void resetWarm() { ready = false; warm = 0; warmT = 0; warmStart = 0; }
-    /** Kamera zemine bakıyor ve takip sürüyorken dolar. Zemin küçük görünse de 20 sn sonra hazır sayılır. */
-    void warmUp(Frame fr, long now) {
-        long dt = warmT == 0 ? 0 : Math.min(200, now - warmT); warmT = now;
-        if (lookDown > -0.35f) return;
-        HitResult h = floorHit(fr, vw * 0.5f, vh * 0.6f);
-        if (h == null) return;
-        if (warmStart == 0) warmStart = now;
-        Plane pl = (Plane) h.getTrackable();
-        boolean wide = pl.getExtentX() * pl.getExtentZ() >= 0.8f;
-        warm = Math.min(wide ? 1f : 0.9f, warm + dt / WARM_MS);
-        if (warm >= 1f || (warm >= 0.9f && now - warmStart >= 20000)) {
-            warm = 1f; ready = true; readyAt = now;
-            ui.post(() -> { Beeper.tone(1320, 200); vib(120); say("Hazır"); });
-        }
-    }
     void retake() { if (phase >= SCAN) return; phase = CAMERA; }
     void newScan() { resetWarm(); data = null; bSum = null; bCnt = null; lane = 0; laneState = WAIT_CAL; paused = false; phase = CAMERA; }
 
@@ -778,6 +763,21 @@ public class ArActivity extends Activity implements SensorEventListener {
 
         @Override public void onDrawFrame(GL10 g) {
             try { frame(); } catch (com.google.ar.core.exceptions.SessionPausedException ignored) { } catch (Throwable t) { CrashLog.save(ArActivity.this, t); }
+        }
+        /** Kamera zemine bakıyor ve takip sürüyorken dolar. Zemin küçük görünse de 20 sn sonra hazır sayılır. */
+        void warmUp(Frame fr, long now) {
+            long dt = warmT == 0 ? 0 : Math.min(200, now - warmT); warmT = now;
+            if (lookDown > -0.35f) return;
+            HitResult h = floorHit(fr, vw * 0.5f, vh * 0.6f);
+            if (h == null) return;
+            if (warmStart == 0) warmStart = now;
+            Plane pl = (Plane) h.getTrackable();
+            boolean wide = pl.getExtentX() * pl.getExtentZ() >= 0.8f;
+            warm = Math.min(wide ? 1f : 0.9f, warm + dt / WARM_MS);
+            if (warm >= 1f || (warm >= 0.9f && now - warmStart >= 20000)) {
+                warm = 1f; ready = true; readyAt = now;
+                ui.post(() -> { Beeper.tone(1320, 200); vib(120); say("Hazır"); });
+            }
         }
         void frame() throws Exception {
             GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT);
