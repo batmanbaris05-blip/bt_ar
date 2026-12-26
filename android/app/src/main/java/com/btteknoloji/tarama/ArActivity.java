@@ -120,6 +120,7 @@ public class ArActivity extends Activity implements SensorEventListener {
         dbgTxt.setOnLongClickListener(v -> { nextMode(); return true; });
         LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(-2, -2); dlp.gravity = Gravity.CENTER_HORIZONTAL; dlp.topMargin = dp(6);
         top.addView(dbgTxt, dlp);
+        dbgTxt.setVisibility(View.GONE);
         heardTxt = Ui.pillText(this, "", 0xCC201813, Ui.GOLD, 0); heardTxt.setTextSize(14); heardTxt.setVisibility(View.GONE);
         LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(-2, -2); hlp.gravity = Gravity.CENTER_HORIZONTAL; hlp.topMargin = dp(8);
         top.addView(heardTxt, hlp);
@@ -140,23 +141,26 @@ public class ArActivity extends Activity implements SensorEventListener {
         LinearLayout.LayoutParams cl = new LinearLayout.LayoutParams(-2, -2); cl.setMargins(dp(6), 0, dp(6), dp(18));
         camBar.addView(anaBtn, cl); camBar.addView(newBtn, cl);
         lower.addView(camBar);
-        bottom = new LinearLayout(this); bottom.setOrientation(LinearLayout.VERTICAL); bottom.setBackgroundColor(Ui.DARK);
-        bottom.setPadding(dp(12), dp(12), dp(12), dp(18));
+        bottom = new LinearLayout(this); bottom.setOrientation(LinearLayout.VERTICAL); 
+        bottom.setPadding(dp(12), 0, dp(12), dp(6));
         LinearLayout st = new LinearLayout(this); st.setGravity(Gravity.CENTER);
         statusTxt = Ui.text(this, "", 16, Color.WHITE, true); statusTxt.setGravity(Gravity.CENTER); statusTxt.setLines(2);
         statusTxt.setFontFeatureSettings("tnum");
         lenTxt = Ui.text(this, "", 15, Color.WHITE, true); lenTxt.setGravity(Gravity.END | Gravity.CENTER_VERTICAL); lenTxt.setFontFeatureSettings("tnum"); lenTxt.setLines(2);
         st.addView(statusTxt, new LinearLayout.LayoutParams(0, -2, 1f)); st.addView(lenTxt, new LinearLayout.LayoutParams(dp(84), -2));
         bottom.addView(st);
-        LinearLayout btns = new LinearLayout(this); btns.setPadding(0, dp(10), 0, 0);
-        btnRef = new Ui.RoundButton(this, Ui.RoundButton.TARGET, 56);
-        btnStart = new Ui.RoundButton(this, Ui.RoundButton.PLAY, 72);
-        btnNext = new Ui.RoundButton(this, Ui.RoundButton.NEXT, 56);
+        st.setVisibility(View.GONE);
+        LinearLayout btns = new LinearLayout(this); btns.setPadding(0, 0, 0, 0); btns.setGravity(Gravity.BOTTOM);
+        btnRef = new Ui.RoundButton(this, Ui.RoundButton.TARGET, 40);
+        btnStart = new Ui.RoundButton(this, Ui.RoundButton.PLAY, 48);
+        btnNext = new Ui.RoundButton(this, Ui.RoundButton.NEXT, 40);
         startLbl = Ui.text(this, "Başlat", 15, Color.WHITE, true);
         btns.addView(col(btnRef, Ui.text(this, "Kalibrasyon", 13, 0xFFCCCCCC, true)), new LinearLayout.LayoutParams(0, -2, 1f));
         btns.addView(col(btnStart, startLbl), new LinearLayout.LayoutParams(0, -2, 1f));
         btns.addView(col(btnNext, Ui.text(this, "Hat bitti", 15, Color.WHITE, true)), new LinearLayout.LayoutParams(0, -2, 1f));
         bottom.addView(btns);
+        // düğme altı yazıları gizli
+        for (int i = 0; i < btns.getChildCount(); i++) ((LinearLayout) btns.getChildAt(i)).getChildAt(1).setVisibility(View.GONE);
         lower.addView(bottom);
         root.addView(lower, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
 
@@ -460,15 +464,7 @@ public class ArActivity extends Activity implements SensorEventListener {
         boolean lost;
         @Override protected void onDraw(Canvas c) {
             float d = getResources().getDisplayMetrics().density, w = getWidth(), y = getHeight() * 0.68f;
-            if (lost) {
-                p.setStyle(Paint.Style.FILL); p.setColor(0xB0000000); c.drawRoundRect(w * 0.08f, getHeight() * 0.36f, w * 0.92f, getHeight() * 0.52f, 20 * d, 20 * d, p);
-                p.setColor(0xFFFFC04A); p.setTextAlign(Paint.Align.CENTER); p.setTextSize(19 * d); p.setFakeBoldText(true);
-                c.drawText("Kamera yeri göremiyor", w / 2, getHeight() * 0.41f, p);
-                p.setColor(Color.WHITE); p.setTextSize(14 * d); p.setFakeBoldText(false);
-                c.drawText("Telefonu yere eğin, yavaşça gezdirin.", w / 2, getHeight() * 0.45f, p);
-                c.drawText("Işık yeterli ve zemin desenli olmalı.", w / 2, getHeight() * 0.48f, p);
-                if (phase != CAMERA) return;
-            }
+            if (lost && phase != CAMERA) return;
             float g = Math.min(w * 0.2f, w * 0.78f / Math.max(1, nLanes - 1)), x0 = w / 2 - g * (nLanes - 1) / 2;
             for (int i = 0; i < nLanes; i++) {
                 float x = x0 + i * g; boolean first = side > 0 ? i == 0 : i == nLanes - 1;
@@ -477,10 +473,6 @@ public class ArActivity extends Activity implements SensorEventListener {
                 p.setStrokeWidth(6 * d); p.setColor(first ? Ui.GOLD : Color.WHITE);
                 c.drawOval(x - 26 * d, y - 16 * d, x + 26 * d, y + 16 * d, p);
             }
-            p.setStyle(Paint.Style.FILL); p.setColor(Color.WHITE); p.setTextAlign(Paint.Align.CENTER); p.setTextSize(16 * d); p.setFakeBoldText(true);
-            p.setShadowLayer(5, 0, 0, Color.BLACK);
-            c.drawText("Halkaya basın, ↑ ileri sürükleyin", w / 2, y + 52 * d, p);
-            p.setShadowLayer(0, 0, 0, 0);
         }
     }
     float tx0, ty0, lastTx, lastTy;
@@ -586,7 +578,7 @@ public class ArActivity extends Activity implements SensorEventListener {
         }
         if (c == null) return;
         Beeper.tone(1000, 60);
-        heardTxt.setText("🎤 " + c); heardTxt.setVisibility(View.VISIBLE);
+        heardTxt.setText("🎤 " + c); heardTxt.setVisibility(View.GONE);
         ui.removeCallbacks(hideHeard); ui.postDelayed(hideHeard, 2000);
     }
     final Runnable hideHeard = () -> heardTxt.setVisibility(View.GONE);
