@@ -14,7 +14,6 @@
     <application android:label="BT Tarama" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher_round" android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
         <meta-data android:name="com.google.ar.core" android:value="optional"/>
         <activity android:name=".PointerActivity" android:exported="false" android:screenOrientation="portrait"/>
-        <activity android:name=".HatActivity" android:exported="false" android:screenOrientation="portrait"/>
         <activity android:name=".ArActivity" android:exported="false" android:screenOrientation="portrait"
                   android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard|navigation|uiMode|density|fontScale|locale|layoutDirection"/>
         <activity android:name=".MainActivity" android:exported="true"
@@ -24,8 +23,5 @@
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity>
-        <activity android:name="com.google.ar.core.examples.java.helloar.HelloArActivity" android:exported="false"
-                  android:screenOrientation="locked" android:configChanges="orientation|screenSize"
-                  android:theme="@style/Theme.AppCompat.NoActionBar"/>
     </application>
 </manifest>
