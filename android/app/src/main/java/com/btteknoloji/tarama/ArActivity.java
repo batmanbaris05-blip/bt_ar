@@ -490,7 +490,16 @@ public class ArActivity extends Activity implements SensorEventListener {
         @Override public boolean onTouchEvent(MotionEvent e) { return false; }
         boolean lost;
         @Override protected void onDraw(Canvas c) {
-            if (phase != CAMERA) return;
+            if (phase != CAMERA) {
+                if (lost && phase != RESULT) {      // çizgiler neden kayboldu belli olsun
+                    float d = getResources().getDisplayMetrics().density;
+                    p.setStyle(Paint.Style.FILL); p.setTextAlign(Paint.Align.CENTER); p.setTypeface(Ui.font(getContext(), true));
+                    p.setColor(Color.WHITE); p.setTextSize(18 * d); p.setShadowLayer(4 * d, 0, 0, Color.BLACK);
+                    c.drawText("Takip koptu: zemine doğru tutun", getWidth() / 2f, getHeight() * 0.42f, p);
+                    p.clearShadowLayer();
+                }
+                return;
+            }
             long since = SystemClock.elapsedRealtime() - readyAt;
             if (ready && since > 2000) return;
             float d = getResources().getDisplayMetrics().density, cx = getWidth() / 2f, cy = getHeight() * 0.42f, R = 74 * d;
