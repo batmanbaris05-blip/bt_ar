@@ -192,8 +192,6 @@ public class ArActivity extends Activity implements SensorEventListener {
         voice = new VoiceCommands(this, new VoiceCommands.Listener() {
             public void onHeard(String t) { onVoice(t); }
             public boolean isTalking() { return tts != null && tts.isSpeaking(); }
-            // teşhis satırı: dinliyor mu, ne duydu, hangi hata
-            public void onStatus(String st) { heardTxt.setText(st); heardTxt.setVisibility(View.VISIBLE); }
         });
         ui.post(uiTick);
         ui.post(this::settings);
@@ -370,9 +368,10 @@ public class ArActivity extends Activity implements SensorEventListener {
         synchronized (refList) { n = refList.size(); for (float v : refList) { s += v; s2 += v * v; } }
         if (n < 10) { refView.setVisibility(View.GONE); if (phase == SCAN) laneState = calibrated ? GOTO : WAIT_CAL; toast("Ölçüm alınamadı, tekrar deneyin"); return; }
         float m = s / n; base = m; noise = (float) Math.sqrt(Math.max(0, s2 / n - m * m));
-        refView.mode = 2; refView.value = m; refView.noise = noise; refShowUntil = SystemClock.elapsedRealtime() + 1500;
+        refView.mode = 2; refView.value = m; refView.noise = noise; refShowUntil = SystemClock.elapsedRealtime() + 3000;
         calibrated = true; Beeper.tone(1200, 120);
-        if (phase == SCAN && laneState != WALK) laneState = GOTO;
+        if (phase == DRAWN) startScan();                 // Başlat'a basmaya gerek yok
+        else if (phase == SCAN && laneState != WALK) laneState = GOTO;
     }
 
     // =================================================================== döngü
@@ -393,7 +392,7 @@ public class ArActivity extends Activity implements SensorEventListener {
                 else if (Math.abs(curOff) > Math.max(0.25f, spacing * 0.6f) && now - lastWarn > 2500) { lastWarn = now; vib(60); }
             } else if (laneState == GOTO) {
                 float hd = camF[0] * D[0] + camF[2] * D[2];
-                if (Math.abs(curOff) < 0.3f && curS > -0.45f && curS < 0.35f && hd > 0.5f) startWalk();
+                if (Math.abs(curOff) < 0.4f && curS > -0.6f && curS < 0.45f && hd > 0.3f) startWalk();
             }
         }
         if (ph >= DRAWN) mini.invalidate();
@@ -572,7 +571,7 @@ public class ArActivity extends Activity implements SensorEventListener {
         }
         if (c == null) return;
         Beeper.tone(1000, 60);
-        heardTxt.setText("🎤 " + c); heardTxt.setVisibility(View.VISIBLE);
+        heardTxt.setText("🎤 " + c);
     }
     final Runnable hideHeard = () -> heardTxt.setVisibility(View.GONE);
 
@@ -665,24 +664,20 @@ public class ArActivity extends Activity implements SensorEventListener {
         @Override protected void onDraw(Canvas c) {
             float w = getWidth(), cx = w / 2f, cy = getHeight() / 2f, R = w * 0.34f, d = getResources().getDisplayMetrics().density;
             p.setStyle(Paint.Style.FILL); p.setColor(0x66101010); c.drawCircle(cx, cy, R, p);
-            p.setStrokeCap(Paint.Cap.ROUND); p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(3 * d); p.setColor(0xCCFFFFFF);
+            p.setStrokeCap(Paint.Cap.ROUND); p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(14 * d); p.setColor(0x66FFFFFF);
             c.drawCircle(cx, cy, R, p);
-            for (int k = 0; k < 12; k++) {
-                double a = k * Math.PI / 6; float sx = (float) Math.sin(a), sy = (float) -Math.cos(a);
-                c.drawLine(cx + sx * R * .86f, cy + sy * R * .86f, cx + sx * R * .95f, cy + sy * R * .95f, p);
-            }
             if (mode == 1) {
-                p.setStyle(Paint.Style.FILL); p.setColor(0x6628D846);
-                c.drawArc(cx - R, cy - R, cx + R, cy + R, -90, 360 * progress, true, p);
-                double a = progress * Math.PI * 2;
-                p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(6 * d); p.setColor(0xFFFF9A3C);
-                c.drawLine(cx, cy, cx + (float) Math.sin(a) * R * .9f, cy - (float) Math.cos(a) * R * .9f, p);
-                p.setStyle(Paint.Style.FILL); c.drawCircle(cx, cy, 8 * d, p);
+                p.setColor(0xFFFF9A3C);
+                c.drawArc(cx - R, cy - R, cx + R, cy + R, -90, 360 * progress, false, p);
             } else if (mode == 2) {
-                p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(10 * d); p.setColor(Ui.GREEN);
+                p.setColor(Ui.GREEN);
                 c.drawCircle(cx, cy, R, p);
-                c.drawLine(cx - R * .35f, cy, cx - R * .08f, cy + R * .28f, p);
-                c.drawLine(cx - R * .08f, cy + R * .28f, cx + R * .4f, cy - R * .25f, p);
+                p.setStyle(Paint.Style.FILL); p.setColor(Color.WHITE); p.setTextAlign(Paint.Align.CENTER);
+                p.setFakeBoldText(true); p.setTextSize(R * .5f);
+                c.drawText(String.format(TR, "%.1f", value), cx, cy + R * .08f, p);
+                p.setTextSize(R * .2f);
+                c.drawText("µT", cx, cy + R * .42f, p);
+                p.setFakeBoldText(false);
             }
         }
     }
