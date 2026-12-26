@@ -110,7 +110,7 @@ public class ScanData {
 
     public String csv() {
         StringBuilder sb = new StringBuilder();
-        sb.append("# BT TEKNOLOJI yeralti tarama\n");
+        sb.append("# BT TEKNOLOJI tarama\n");
         sb.append(String.format(Locale.US, "# Alan: %.2f m x %.2f m, hat sayisi %d, hat araligi %.2f m, sensor yuksekligi %.2f m, zemin referansi %.2f uT, gurultu %.2f uT\n",
                 length, width(), nLanes, spacing, phoneHeight(), base, noise));
         sb.append("Hat,Mesafe_m,Yanal_m,Fark_uT\n");
