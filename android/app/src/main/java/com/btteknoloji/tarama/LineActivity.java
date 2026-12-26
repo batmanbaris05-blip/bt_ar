@@ -37,7 +37,14 @@ public class LineActivity extends Activity implements GLSurfaceView.Renderer {
     private Anchor a, b;
     private int bgProg, bgTex, lnProg, vw, vh, frames, okFrames, pct;
     private long t0;
-    private String warn = "", shown = "";
+    private String warn = "", cfgName = "";
+    private long lastUi;
+    private int cfgIdx;
+    private volatile boolean nextAsked;
+    private final java.util.List<CameraConfig> cfgs = new java.util.ArrayList<>();
+    private final java.util.Map<String, Integer> reasons = new java.util.HashMap<>();
+    private final java.util.TreeMap<Integer, Integer> results = new java.util.TreeMap<>();
+    private String reason = "-";
     private final float[] view = new float[16], proj = new float[16], vp = new float[16];
     private final FloatBuffer quad = buf(8), uv = buf(8), verts = buf(18);
 
@@ -64,10 +71,14 @@ public class LineActivity extends Activity implements GLSurfaceView.Renderer {
         Button reset = new Button(this);
         reset.setText("SİL");
         reset.setOnClickListener(v -> resetAsked = true);
+        Button next = new Button(this);
+        next.setText("AYAR");
+        next.setOnClickListener(v -> nextAsked = true);
         FrameLayout root = new FrameLayout(this);
         root.addView(glView);
         root.addView(info, new FrameLayout.LayoutParams(-1, -2, Gravity.TOP));
         root.addView(reset, new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL));
+        root.addView(next, new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.END));
         setContentView(root);
         if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED)
             requestPermissions(new String[]{Manifest.permission.CAMERA}, 1);
@@ -92,7 +103,11 @@ public class LineActivity extends Activity implements GLSurfaceView.Renderer {
                 c.setUpdateMode(Config.UpdateMode.LATEST_CAMERA_IMAGE);
                 c.setFocusMode(Config.FocusMode.AUTO);
                 s.configure(c);
+                cfgs.clear();
+                cfgs.addAll(s.getSupportedCameraConfigs(new CameraConfigFilter(s)));
+                cfgIdx = 0;
                 session = s;
+                applySetting();
                 texSet = false;
                 vpChanged = true;
             }
@@ -102,6 +117,47 @@ public class LineActivity extends Activity implements GLSurfaceView.Renderer {
             session = null;
             info.setText("AR açılamadı: " + e.getClass().getSimpleName());
         }
+    }
+
+    /** Her kamera ayarı iki odakla denenir: çift = otomatik, tek = sabit. Oturum duraklatılmışken çağrılır. */
+    private void applySetting() {
+        String focus = cfgIdx % 2 == 0 ? "otomatik odak" : "sabit odak";
+        Config c = session.getConfig();
+        c.setFocusMode(cfgIdx % 2 == 0 ? Config.FocusMode.AUTO : Config.FocusMode.FIXED);
+        String cam = "varsayılan kamera";
+        if (!cfgs.isEmpty()) {
+            CameraConfig cc = cfgs.get(cfgIdx / 2);
+            session.setCameraConfig(cc);
+            cam = cc.getImageSize().getWidth() + "x" + cc.getImageSize().getHeight() + " " + cc.getFpsRange().getUpper() + "fps"
+                    + (cc.getDepthSensorUsage() == CameraConfig.DepthSensorUsage.REQUIRE_AND_USE ? " derinlik sensörlü" : "");
+        }
+        session.configure(c);
+        cfgName = "Ayar " + (cfgIdx + 1) + "/" + Math.max(1, cfgs.size()) * 2 + ": " + cam + ", " + focus;
+    }
+
+    private void nextSetting() {
+        clearPoints();
+        taps.clear();
+        glView.onPause();
+        session.pause();
+        cfgIdx = (cfgIdx + 1) % (Math.max(1, cfgs.size()) * 2);
+        try {
+            applySetting();
+        } catch (Exception e) {
+            cfgName = "Ayar " + (cfgIdx + 1) + " açılamadı: " + e.getClass().getSimpleName();
+        }
+        try {
+            session.resume();
+        } catch (Exception e) {
+            cfgName = "Kamera açılamadı, uygulamayı kapatıp açın";
+        }
+        texSet = false;
+        vpChanged = true;
+        frames = okFrames = pct = 0;
+        t0 = System.currentTimeMillis();
+        reasons.clear();
+        reason = "-";
+        glView.onResume();
     }
 
     @Override protected void onPause() {
@@ -175,6 +231,11 @@ public class LineActivity extends Activity implements GLSurfaceView.Renderer {
             f.transformCoordinates2d(Coordinates2d.OPENGL_NORMALIZED_DEVICE_COORDINATES, quad, Coordinates2d.TEXTURE_NORMALIZED, uv);
             drawCamera();
 
+            if (nextAsked) {
+                nextAsked = false;
+                runOnUiThread(this::nextSetting);
+                return;
+            }
             if (resetAsked) {
                 resetAsked = false;
                 clearPoints();
@@ -184,9 +245,16 @@ public class LineActivity extends Activity implements GLSurfaceView.Renderer {
             boolean tracking = cam.getTrackingState() == TrackingState.TRACKING;
             frames++;
             if (tracking) okFrames++;
+            else reasons.merge(why(cam.getTrackingFailureReason()), 1, Integer::sum);
             long now = System.currentTimeMillis();
             if (now - t0 >= 1000) {
                 pct = okFrames * 100 / frames;
+                results.put(cfgIdx + 1, pct);
+                reason = "-";
+                int most = 0;
+                for (java.util.Map.Entry<String, Integer> r : reasons.entrySet())
+                    if (r.getValue() > most) { most = r.getValue(); reason = r.getKey(); }
+                reasons.clear();
                 frames = okFrames = 0;
                 t0 = now;
             }
@@ -197,14 +265,19 @@ public class LineActivity extends Activity implements GLSurfaceView.Renderer {
             float[] tap;
             while ((tap = taps.poll()) != null) if (tracking) place(f, tap[0], tap[1]);
 
-            String step = !tracking ? "Takip yok, telefonu yavaş gezdirin"
-                    : !floor ? "Zemin aranıyor, yürüyerek yavaşça gezdirin"
-                    : a == null ? "Zemin bulundu. 1. noktaya dokunun"
-                    : b == null ? "2. noktaya dokunun"
-                    : "Çizgi sabit mi? Yürüyüp geri bakın";
-            String text = step + "\nTakip %" + pct + (warn.isEmpty() ? "" : "\n" + warn);
-            if (!text.equals(shown)) {
-                shown = text;
+            // yazı saniyede iki kez yenilenir, okunabilsin
+            if (now - lastUi >= 500) {
+                lastUi = now;
+                String step = pct < 90 ? "Takibi ölçüyorum. 10 sn yavaşça gezdirin, sonra AYAR"
+                        : !floor ? "Zemin aranıyor, yürüyerek yavaşça gezdirin"
+                        : a == null ? "1. noktaya dokunun"
+                        : b == null ? "2. noktaya dokunun"
+                        : "Çizgi sabit mi? Yürüyüp geri bakın";
+                StringBuilder all = new StringBuilder("Sonuçlar:");
+                for (java.util.Map.Entry<Integer, Integer> r : results.entrySet())
+                    all.append("  ").append(r.getKey()).append("=%").append(r.getValue());
+                String text = step + "\n" + cfgName + "\nTakip %" + pct + "  ·  Kopma: " + reason + "\n" + all
+                        + (warn.isEmpty() ? "" : "\n" + warn);
                 runOnUiThread(() -> info.setText(text));
             }
 
@@ -215,6 +288,17 @@ public class LineActivity extends Activity implements GLSurfaceView.Renderer {
             drawPoints();
         } catch (Exception e) {
             CrashLog.save(this, e);
+        }
+    }
+
+    private static String why(TrackingFailureReason r) {
+        switch (r) {
+            case INSUFFICIENT_LIGHT: return "ışık az";
+            case EXCESSIVE_MOTION: return "hareket hızlı";
+            case INSUFFICIENT_FEATURES: return "desen yetersiz";
+            case CAMERA_UNAVAILABLE: return "kamera kullanılamıyor";
+            case BAD_STATE: return "AR hatası";
+            default: return "sebep bildirilmedi";
         }
     }
 
