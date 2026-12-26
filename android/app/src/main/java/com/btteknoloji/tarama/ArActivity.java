@@ -73,6 +73,7 @@ public class ArActivity extends Activity implements SensorEventListener {
     // hat geometrisi (dünya koordinatı): O = 1. hattın başı (zeminde), D = ileri, Rv = sağ
     final float[] O = new float[3], D = {0, 0, -1}, Rv = {1, 0, 0};
     volatile float curS, curOff, maxS, progress;
+    float walked, lastS; long lastStepT;     // yalnız adım adım ilerleme sayılır, konum sıçraması sayılmaz
     ScanData data;
     volatile float[][] bSum; volatile int[][] bCnt;      // canlı renkler için 10 cm'lik kutular
     long lastWarn;
@@ -190,7 +191,7 @@ public class ArActivity extends Activity implements SensorEventListener {
         retakeBtn.setOnClickListener(v -> retake());
         btnRef.setOnClickListener(v -> calibrateCmd());
         btnStart.setOnClickListener(v -> onStartBtn());
-        btnNext.setOnClickListener(v -> { if (phase == SCAN && laneState == WALK) endLane(); else toast("Yürürken kullanılır"); });
+        btnNext.setOnClickListener(v -> { if (phase == SCAN && laneState == WALK) endLane("düğme"); else toast("Yürürken kullanılır"); });
         anaBtn.setOnClickListener(v -> showPanel());
         newBtn.setOnClickListener(v -> newScan());
 
@@ -325,6 +326,7 @@ public class ArActivity extends Activity implements SensorEventListener {
         if (Math.hypot(curS, curOff) > RING_R) { toast("Halkanın tam üstüne gelin"); return; }
         onRing = false; ringSince = 0;
         laneState = WALK; paused = false; maxS = 0; progress = 0;
+        walked = Math.max(0, curS); lastS = curS; lastStepT = SystemClock.elapsedRealtime();
         Beeper.tone(1200, 150); vib(80);
         say("Yürüyün");
     }
@@ -337,11 +339,12 @@ public class ArActivity extends Activity implements SensorEventListener {
         curS = (x - sx) * D[0] + (z - sz) * D[2];
         curOff = (x - sx) * Rv[0] + (z - sz) * Rv[2];
     }
-    void endLane() {
+    void endLane(String why) {
         if (phase != SCAN || laneState != WALK) return;
         data.done[lane] = true;
         Beeper.tone(1500, 160); vib(250);
         int ln = lane + 1;
+        toast("Hat " + ln + " bitti: " + why);
         lane++; progress = 0; maxS = 0;
         if (lane >= nLanes) { lane = nLanes - 1; finishScan(); return; }
         laneState = GOTO;
@@ -393,9 +396,12 @@ public class ArActivity extends Activity implements SensorEventListener {
         if (ph == SCAN && camTrack) {
             laneCoords();
             if (laneState == WALK && !paused) {
-                if (curS > maxS) maxS = curS;
+                float ds = curS - lastS, can = 0.1f + 2f * (now - lastStepT) / 1000f;   // en çok 2 m/sn yürünür
+                lastS = curS; lastStepT = now;
+                if (Math.abs(ds) <= can) walked += ds;
+                if (walked > maxS) maxS = walked;
                 progress = Math.max(0, Math.min(1f, maxS / laneLen));
-                if (maxS >= laneLen) endLane();
+                if (maxS >= laneLen) endLane("yürüyüş tamam");
                 else if (Math.abs(curOff) > Math.max(0.25f, spacing * 0.6f) && now - lastWarn > 2500) { lastWarn = now; vib(60); }
             } else if (laneState == GOTO) {
                 float hd = camF[0] * D[0] + camF[2] * D[2];
@@ -567,7 +573,7 @@ public class ArActivity extends Activity implements SensorEventListener {
         } else if (word(t, "başla", "basla", "start") && phase == SCAN && laneState == GOTO) {
             c = "Başla"; startWalk();
         } else if (word(t, "bitti", "sonraki", "geç", "gec", "atla")) {
-            if (phase == SCAN && laneState == WALK) { c = "Hat bitti"; endLane(); }
+            if (phase == SCAN && laneState == WALK) { c = "Hat bitti"; endLane("sesli komut"); }
         } else if (word(t, "dur", "bekle", "duraklat", "stop")) {
             if (phase == SCAN && laneState == WALK) { c = "Dur"; setPaused(true); }
         } else if (word(t, "devam", "başla", "basla", "start")) {
