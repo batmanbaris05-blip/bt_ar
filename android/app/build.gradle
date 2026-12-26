@@ -3,11 +3,11 @@ android {
     namespace 'com.btteknoloji.tarama'
     compileSdk 35
     defaultConfig {
-        applicationId 'com.btteknoloji.tarama'
+        applicationId 'com.btteknoloji.cizgi'
         minSdk 24
         targetSdk 34
-        versionCode 44
-        versionName '4.6'
+        versionCode 1
+        versionName '1.0'
     }
     compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
 }

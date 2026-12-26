@@ -31,7 +31,6 @@ jobs:
         env: { GH_TOKEN: '${{ github.token }}' }
         run: |
           VER=$(grep -oP "versionName '\K[^']+" android/app/build.gradle)
-          cp android/app/build/outputs/apk/debug/app-debug.apk BT-Tarama.apk
-          cp BT-Tarama.apk BT-Tarama-v$VER.apk
-          gh release delete apk-son --yes --cleanup-tag || true
-          gh release create apk-son BT-Tarama.apk BT-Tarama-v$VER.apk --title "BT Tarama v$VER" --notes "Surum $VER" --latest
+          cp android/app/build/outputs/apk/debug/app-debug.apk BT-Cizgi-Testi.apk
+          gh release delete cizgi-test --yes --cleanup-tag || true
+          gh release create cizgi-test BT-Cizgi-Testi.apk --target "$GITHUB_SHA" --title "BT Cizgi Testi" --notes "Sadece cizgi sabitleme testi" --latest=false
