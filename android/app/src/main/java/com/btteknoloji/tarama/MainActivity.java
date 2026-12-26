@@ -20,7 +20,7 @@ public class MainActivity extends Activity {
         root.setGravity(Gravity.CENTER_HORIZONTAL);
         root.setPadding(Ui.dp(this, 24), Ui.dp(this, 24), Ui.dp(this, 24), Ui.dp(this, 24));
         page.addView(root, new FrameLayout.LayoutParams(-1, -1));
-        root.addView(new View(this), new LinearLayout.LayoutParams(-1, 0, 4.4f));   // üstte arka plandaki logo görünür
+        root.addView(new View(this), new LinearLayout.LayoutParams(-1, 0, 3.2f));   // üstte arka plandaki logo görünür
         TextView t = Ui.text(this, "BT TEKNOLOJİ", 30, 0xFFEBFFFC, true); t.setGravity(Gravity.CENTER);
         root.addView(t);
         TextView st = Ui.text(this, "YERALTI TARAMA", 17, Ui.GOLD, false); st.setGravity(Gravity.CENTER);
@@ -28,6 +28,7 @@ public class MainActivity extends Activity {
         root.addView(new View(this), new LinearLayout.LayoutParams(-1, 0, 1f));
         root.addView(big("AR TARAMA", "Çizgi çiz, tara", ArActivity.class));
         root.addView(big("POINTER MODU", "Nokta arama", PointerActivity.class));
+        root.addView(big("KAYITLAR", "Eski taramalar", RecordsActivity.class));
         root.addView(new View(this), new LinearLayout.LayoutParams(-1, 0, 0.7f));
         String ver = "";
         try { ver = getPackageManager().getPackageInfo(getPackageName(), 0).versionName; } catch (Exception ignored) {}

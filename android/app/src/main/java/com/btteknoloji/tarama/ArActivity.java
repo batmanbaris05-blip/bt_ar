@@ -22,6 +22,8 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.OutputStream;
 import java.nio.*;
+import android.app.AlertDialog;
+import android.widget.EditText;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
@@ -48,7 +50,7 @@ public class ArActivity extends Activity implements SensorEventListener {
     static final int MAX_LANES = 20;
     final float[] laneU = new float[MAX_LANES], laneW = new float[MAX_LANES];   // her hattın yana ve ileri başlangıcı (m)
     volatile float spacing = 0.5f, laneLen = 3f; float stepLen = 0.55f;
-    boolean guideOn = false, beepOn = false;
+    boolean guideOn = true, beepOn = false;
     // ---- görünümler
     GLSurfaceView gl; HintView hint; MiniMap mini; GroundRefView refView;
     TextView pillHat, segL, segR, statusTxt, lenTxt, startLbl, heardTxt, retakeBtn, dbgTxt;
@@ -82,6 +84,7 @@ public class ArActivity extends Activity implements SensorEventListener {
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        guideOn = getPreferences(MODE_PRIVATE).getBoolean("rehber", true);
         sm = (SensorManager) getSystemService(SENSOR_SERVICE);
         mag = sm.getDefaultSensor(Sensor.TYPE_MAGNETIC_FIELD);
         tts = new TextToSpeech(this, st -> {
@@ -208,6 +211,7 @@ public class ArActivity extends Activity implements SensorEventListener {
     void settings() {
         new SettingsSheet(this, wantLanes, spacing, laneLen, stepLen, guideOn, beepOn, (n, sp, len, stp, g, bp) -> {
             wantLanes = Math.max(1, Math.min(MAX_LANES, n)); spacing = sp; laneLen = len; stepLen = stp; guideOn = g; beepOn = bp;
+            getPreferences(MODE_PRIVATE).edit().putBoolean("rehber", g).apply();
         }).show();
     }
     void setSide(int s) {
@@ -582,17 +586,31 @@ public class ArActivity extends Activity implements SensorEventListener {
     // =================================================================== kaydet
     void save() {
         final ScanData d = data; if (d == null) return;
+        final EditText in = new EditText(this);
+        in.setSingleLine(); in.setText("Deneme " + (ScanStore.list(this).size() + 1)); in.setSelectAllOnFocus(true);
+        AlertDialog dlg = new AlertDialog.Builder(this).setTitle("Taramaya isim verin").setView(in)
+                .setPositiveButton("Kaydet", (x, w) -> {
+                    String n = in.getText().toString().trim();
+                    store(d, n.isEmpty() ? "Deneme" : n);
+                })
+                .setNegativeButton("Vazgeç", null).create();
+        dlg.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE);
+        dlg.show();
+        in.requestFocus();
+    }
+    void store(final ScanData d, final String name) {
         final Bitmap png = panel.render2D(); final Bitmap snap = panel.snapshot;
-        final String stamp = new SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(new Date());
+        final String stamp = name.replaceAll("[\\\\/:*?\"<>|]", "_") + "_" + new SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(new Date());
         new Thread(() -> {
             String where;
             try {
+                ScanStore.save(this, name, d, snap);
                 where = write("BT_Tarama_" + stamp + ".csv", "text/csv", os -> os.write(d.csv().getBytes("UTF-8")));
                 write("BT_Tarama_" + stamp + "_2D.png", "image/png", os -> png.compress(Bitmap.CompressFormat.PNG, 100, os));
                 if (snap != null) write("BT_Tarama_" + stamp + "_harita.jpg", "image/jpeg", os -> snap.compress(Bitmap.CompressFormat.JPEG, 90, os));
             } catch (Exception e) { where = null; }
             final String w = where;
-            ui.post(() -> toast(w == null ? "Kaydedilemedi" : "Kaydedildi: " + w));
+            ui.post(() -> toast(w == null ? "Kaydedilemedi" : "\"" + name + "\" kaydedildi"));
         }).start();
     }
     interface Out { void to(OutputStream os) throws Exception; }
