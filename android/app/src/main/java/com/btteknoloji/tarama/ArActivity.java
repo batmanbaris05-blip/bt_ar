@@ -77,6 +77,7 @@ public class ArActivity extends Activity implements SensorEventListener {
     final float[] O = new float[3], D = {0, 0, -1}, Rv = {1, 0, 0};
     volatile float curS, curOff, maxS, progress;
     long lastStepT;
+    final float[] labelVp = new float[16];      // sonuç haritasındaki değer etiketleri için kamera matrisi
     volatile long lastPoseT;      // son geçerli kamera konumu: eskiyse ölçüm kaydedilmez
     ScanData data;
     volatile float[][] bSum; volatile int[][] bCnt;      // canlı renkler için 10 cm'lik kutular
@@ -448,7 +449,7 @@ public class ArActivity extends Activity implements SensorEventListener {
         if (now - lastTextUpd > 250) { lastTextUpd = now; setT(statusTxt, s); setT(lenTxt, r); setT(dbgTxt, dbg); }
         int total = ph < DRAWN ? wantLanes : nLanes;
         setT(pillHat, f("Hat %d / %d", Math.min(total, lane + 1), total) + (ph <= DRAWN ? "  ›" : ""));
-        hint.setVisibility(ph == CAMERA || (!camTrack && ph != RESULT) ? View.VISIBLE : View.GONE);
+        hint.setVisibility(ph == CAMERA || (!camTrack && ph != RESULT) || (ph == RESULT && camTrack && panel.getVisibility() != View.VISIBLE) ? View.VISIBLE : View.GONE);
         hint.lost = !camTrack; hint.invalidate();
         retakeBtn.setVisibility(ph == DRAWN ? View.VISIBLE : View.INVISIBLE);
         mini.setVisibility(ph >= DRAWN ? View.VISIBLE : View.INVISIBLE);
@@ -492,7 +493,32 @@ public class ArActivity extends Activity implements SensorEventListener {
         @SuppressLint("ClickableViewAccessibility")
         @Override public boolean onTouchEvent(MotionEvent e) { return false; }
         boolean lost;
+        /** Yerdeki renkli haritanın üstüne, hat boyunca 50 cm'de bir ölçülen değer */
+        void values(Canvas c) {
+            ScanData sd = data; if (sd == null || sd.grid == null || !camTrack) return;
+            float d = getResources().getDisplayMetrics().density, w = getWidth(), h = getHeight();
+            float[] m = new float[16]; synchronized (labelVp) { System.arraycopy(labelVp, 0, m, 0, 16); }
+            float[] in = new float[4], out = new float[4];
+            p.setTypeface(Ui.font(getContext(), true)); p.setTextAlign(Paint.Align.CENTER); p.setStyle(Paint.Style.FILL);
+            for (int l = 0; l < sd.nLanes; l++) for (float at = 0.25f; at < sd.length; at += 0.5f) {
+                float u = laneU[l], wd = laneW[l] + at;
+                synchronized (O) { in[0] = O[0] + Rv[0] * u + D[0] * wd; in[1] = O[1] + 0.01f; in[2] = O[2] + Rv[2] * u + D[2] * wd; }
+                in[3] = 1;
+                android.opengl.Matrix.multiplyMV(out, 0, m, 0, in, 0);
+                if (out[3] <= 0.2f) continue;                       // arkada ya da çok yakın
+                float x = (out[0] / out[3] + 1) / 2 * w, y = (1 - out[1] / out[3]) / 2 * h;
+                if (x < 0 || x > w || y < 0 || y > h) continue;
+                float v = sd.grid[l][sd.row(at)];
+                float k = Math.max(0.6f, Math.min(1.2f, 1.6f / out[3]));   // uzaktaki etiket küçülür
+                String t = String.format(new Locale("tr", "TR"), "%+.1f", v);
+                p.setTextSize(15 * d * k);
+                float half = p.measureText(t) / 2 + 6 * d * k;
+                p.setColor(0xB0020A0E); c.drawRoundRect(x - half, y - 12 * d * k, x + half, y + 9 * d * k, 8 * d, 8 * d, p);
+                p.setColor(Color.WHITE); c.drawText(t, x, y + 4 * d * k, p);
+            }
+        }
         @Override protected void onDraw(Canvas c) {
+            if (phase == RESULT) { values(c); return; }
             if (phase != CAMERA) {
                 if (lost && phase != RESULT) {      // çizgiler neden kayboldu belli olsun
                     float d = getResources().getDisplayMetrics().density;
@@ -854,7 +880,11 @@ public class ArActivity extends Activity implements SensorEventListener {
                 setFrame(P0, P1);
                 drawFirst((float) Math.hypot(P1[0] - P0[0], P1[2] - P0[2]));
             } else if (ph >= DRAWN) {
-                if (ph == RESULT) drawHeat(); else drawLanes(laneLen);
+                if (ph == RESULT) {
+                    drawHeat();
+                    synchronized (labelVp) { System.arraycopy(vp, 0, labelVp, 0, 16); }
+                    hint.postInvalidate();
+                } else drawLanes(laneLen);
             }
             flush();
             if (snapReq) { snapReq = false; grab(); }
@@ -1061,7 +1091,7 @@ public class ArActivity extends Activity implements SensorEventListener {
                 int l = d.laneAtCol(ci / 3);
                 float x0 = laneU[l] - sp / 2 + sp * (ci % 3) / 3, x1 = x0 + sp / 3, w0 = L * rj / rws, w1 = L * (rj + 1) / rws;
                 int col = ScanData.color(d.at((ci + .5f) / cols * n - .5f, (rj + .5f) / rws * (d.rows - 1)), R);
-                quadUV(x0, laneW[l] + w0, x1, laneW[l] + w1, .003f, Color.red(col) / 255f, Color.green(col) / 255f, Color.blue(col) / 255f, .65f);
+                quadUV(x0, laneW[l] + w0, x1, laneW[l] + w1, .003f, Color.red(col) / 255f, Color.green(col) / 255f, Color.blue(col) / 255f, .5f);
             }
         }
 
