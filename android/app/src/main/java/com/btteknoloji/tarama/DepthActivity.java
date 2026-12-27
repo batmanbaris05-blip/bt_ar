@@ -84,7 +84,7 @@ public class DepthActivity extends Activity implements SensorEventListener {
         if (busy) return;
         if (step >= 4) { reader.release(); step = 0; noise = 0; result.setText(""); show(); return; }
         busy = true;
-        reader.freeze();                  // dört okuma aynı düzeltmeyle yapılır
+        if (step == 0) reader.freeze();   // dört okuma aynı düzeltmeyle yapılır
         go.setText("Sabit tutun…");
         // düğmeye basarken oluşan sarsıntı okumaya girmesin diye 1 sn beklenir
         ui.postDelayed(() -> { samples.clear(); ui.postDelayed(this::finishStep, 2500); }, 1000);
