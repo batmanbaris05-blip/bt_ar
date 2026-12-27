@@ -65,6 +65,7 @@ public class ArActivity extends Activity implements SensorEventListener {
     volatile float smooth, base = Float.NaN, noise = 0; volatile boolean has; volatile long lastRead;
     boolean refCollecting; final ArrayList<Float> refList = new ArrayList<>(); long refT0, refShowUntil;
     long lastTick, lastSample; final MagFilter filt = new MagFilter(15, 0.12f);
+    final MagFilter recFilt = new MagFilter(5, 0.5f);      // kayıt için: az gecikme, sinyal yol boyunca yayılmaz
     TextToSpeech tts; boolean ttsOk;
     VoiceCommands voice; boolean voiceWanted = true;
     // ---- durum
@@ -483,10 +484,11 @@ public class ArActivity extends Activity implements SensorEventListener {
         long now = SystemClock.elapsedRealtime();
         lastRead = now;
         smooth = filt.add(t); has = true;
+        float quick = recFilt.add(t);
         if (refCollecting) synchronized (refList) { refList.add(smooth); }
         if (phase == SCAN && laneState == WALK && !paused && camTrack && lineOk && now - lastPoseT <= 150 && !Float.isNaN(base) && now - lastSample >= 40) {
             lastSample = now;
-            float d = smooth - base;
+            float d = quick - base;
             laneCoords();
             if (curS < -0.15f || curS > laneLen + 0.2f) return;
             if (Math.abs(curOff) > Math.max(0.4f, spacing)) return;      // hattan çok uzak: kaydetme

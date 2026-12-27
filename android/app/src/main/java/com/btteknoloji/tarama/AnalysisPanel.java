@@ -200,7 +200,11 @@ public class AnalysisPanel extends FrameLayout {
 
     /** Bir noktadaki anomali için kaba derinlik: {en az, en çok} metre; sinyal zayıf ya da kenardaysa null */
     float[] depthAt(int lane, int r0) {
-        float[] g = d.grid[lane]; float P = g[r0], half = P / 2, sg = Math.signum(P);
+        float[] g = d.grid[lane];
+        float[] sorted = g.clone(); java.util.Arrays.sort(sorted);
+        float floor = sorted[sorted.length / 2];          // hattın kendi zemin seviyesi (kalibrasyon kayması elenir)
+        float P = g[r0], sg = Math.signum(P), half = floor + (P - floor) / 2;
+        if ((P - floor) * sg <= 0) return null;
         float xl = -1, xr = -1;
         for (int r = r0; r > 0; r--) if ((g[r - 1] - half) * sg <= 0) { float t = (g[r] - half) / (g[r] - g[r - 1]); xl = (r - t) * ScanData.BIN; break; }
         for (int r = r0; r < g.length - 1; r++) if ((g[r + 1] - half) * sg <= 0) { float t = (g[r] - half) / (g[r] - g[r + 1]); xr = (r + t) * ScanData.BIN; break; }
