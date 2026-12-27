@@ -92,7 +92,7 @@ public class ArActivity extends Activity implements SensorEventListener {
     float scanH = Float.NaN; long lastHWarn;     // taramanın yürüme yüksekliği
     TextView driftBtn;
     volatile java.util.List<float[]> targets;    // tarama sonucu hedefler (AnalysisPanel.anomalies)
-    volatile int selTarget; boolean arrived;
+    volatile int selTarget; boolean arrived; float seenPeak; int seenSel = -1;
     volatile float[][] bSum; volatile int[][] bCnt;      // canlı renkler için 10 cm'lik kutular
     long lastWarn;
     volatile boolean onRing; long ringSince;      // telefon başlangıç halkasının tam üstünde mi
@@ -639,7 +639,16 @@ public class ArActivity extends Activity implements SensorEventListener {
             p.setStyle(Paint.Style.FILL); p.setShadowLayer(5 * d, 0, 0, Color.BLACK);
             p.setColor(dist <= 0.12f ? Ui.GREEN : Color.WHITE); p.setTextSize(24 * d); c.drawText(go, w / 2, h * 0.24f, p);
             p.setColor(Ui.GOLD); p.setTextSize(14 * d);
-            c.drawText("Hedef " + (sel + 1) + "/" + list.size() + (list.get(sel)[7] > 0 ? "" : " (kaba)") + (list.size() > 1 ? " · ekrana dokun: sıradaki" : ""), w / 2, h * 0.24f + 24 * d, p);
+            c.drawText("Hedef " + (sel + 1) + "/" + list.size() + (list.get(sel)[8] > 0 ? " (yan iz olabilir)" : list.get(sel)[7] > 0 ? "" : " (kaba)") + (list.size() > 1 ? " · ekrana dokun: sıradaki" : ""), w / 2, h * 0.24f + 24 * d, p);
+            // hedefin yanında canlı değer: artı şeklinde geçip en güçlü yeri bulmak için
+            if (sel != seenSel || dist > 0.6f) { seenSel = sel; seenPeak = 0; }
+            if (dist <= 0.5f && has && !Float.isNaN(base)) {
+                float v = smooth - base;
+                if (Math.abs(v) > Math.abs(seenPeak)) seenPeak = v;
+                p.setColor(Color.WHITE); p.setTextSize(17 * d);
+                c.drawText(String.format(new Locale("tr", "TR"), "Şimdi %+.1f · en güçlü %+.1f µT", v, seenPeak), w / 2, h * 0.24f + 50 * d, p);
+                p.setTextSize(13 * d); c.drawText("Aynı yükseklikte artı çizerek gezdirin", w / 2, h * 0.24f + 70 * d, p);
+            }
             p.clearShadowLayer();
         }
         String far(float m) { return m < 1 ? Math.round(m * 20) * 5 + " cm" : String.format(new Locale("tr", "TR"), "%.1f m", m); }

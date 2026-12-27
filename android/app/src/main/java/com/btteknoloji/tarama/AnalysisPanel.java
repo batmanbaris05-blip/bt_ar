@@ -246,7 +246,7 @@ public class AnalysisPanel extends FrameLayout {
             float[] g = d.grid[l];
             for (int r = 1; r < g.length - 1; r++) {
                 float v = g[r], a = Math.abs(v), sg = Math.signum(v);
-                if (a >= min && a >= g[r - 1] * sg && a > g[r + 1] * sg) all.add(new float[]{l, r, v, -1, -1, 0, 0, 0});   // sağa, ileri (m), yer uydurmadan mı
+                if (a >= min && a >= g[r - 1] * sg && a > g[r + 1] * sg) all.add(new float[]{l, r, v, -1, -1, 0, 0, 0, 0}); // sağa, ileri (m), yer uydurmadan mı, yan iz mi
             }
         }
         java.util.Collections.sort(all, (a, b) -> Float.compare(Math.abs(b[2]), Math.abs(a[2])));
@@ -259,6 +259,9 @@ public class AnalysisPanel extends FrameLayout {
             if (z != null) { q[3] = z[0]; q[4] = z[1]; }
             float[] at = z != null && z.length > 2 ? new float[]{z[2], z[3]} : d.peakPos((int) q[0], (int) q[1]);
             q[5] = at[0]; q[6] = at[1]; q[7] = z != null && z.length > 2 ? 1 : 0;
+            // güçlü bir cismin yanındaki zayıf ters işaretli tepe çoğunlukla aynı cismin öbür kutbudur
+            for (float[] o : out)
+                if (o[2] * q[2] < 0 && Math.abs(q[2]) < 0.5f * Math.abs(o[2]) && Math.hypot(q[5] - o[5], q[6] - o[6]) < 0.9) q[8] = 1;
             out.add(q);
             if (out.size() == 4) break;
         }
@@ -513,7 +516,7 @@ public class AnalysisPanel extends FrameLayout {
                 lp.setShadowLayer(dp(3), 0, 0, Color.BLACK); lp.setColor(Color.WHITE);
                 for (int i2 = 0; i2 < found.size(); i2++) {
                     float[] q = found.get(i2);
-                    c.drawText((i2 + 1) + ")  " + ScanData.where(q[5], q[6]) + (q[7] > 0 ? "" : "  (kaba)"), dp(10), ly + i2 * dp(18), lp);
+                    c.drawText((i2 + 1) + ")  " + ScanData.where(q[5], q[6]) + (q[8] > 0 ? "  (yan iz olabilir)" : q[7] > 0 ? "" : "  (kaba)"), dp(10), ly + i2 * dp(18), lp);
                 }
                 lp.clearShadowLayer(); lp.setTextAlign(Paint.Align.CENTER);
             }
