@@ -82,8 +82,6 @@ public class SettingsSheet extends Dialog {
         v.addView(Ui.text(c, "Ayarlar", 24, Color.WHITE, true));
         v.addView(stepper("HASSASİYET (1-10)", () -> ScanData.sens + (ScanData.sens == 5 ? " · normal" : ""),
                 () -> { ScanData.sens = Math.max(1, ScanData.sens - 1); save(c); }, () -> { ScanData.sens = Math.min(10, ScanData.sens + 1); save(c); }));
-        v.addView(stepper("DERİNLİK (2D ve 3D)", () -> ScanData.depth == 0 ? "Düz" : String.valueOf(ScanData.depth),
-                () -> { ScanData.depth = Math.max(0, ScanData.depth - 1); save(c); }, () -> { ScanData.depth = Math.min(10, ScanData.depth + 1); save(c); }));
         View sc = toggle("Şerit temizleme", () -> ScanData.clean, x -> { ScanData.clean = x; save(c); });
         LinearLayout.LayoutParams sl = new LinearLayout.LayoutParams(-1, -2); sl.topMargin = dp(10);
         v.addView(sc, sl);

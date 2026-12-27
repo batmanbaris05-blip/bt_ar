@@ -137,6 +137,30 @@ public class ScanData {
         return a * (1 - fc) + b * fc;
     }
 
+    // ------------------------------------------------ yalnız görüntü için yumuşatılmış harita (ölçüm ve hesaplar değişmez)
+    private float[][] soft, softOf;
+    /** at() ile aynı, ama enine bantlar ve tekil sıçramalar giderilmiş (boyuna ~10 cm, komşu hatlardan az) */
+    public float atSoft(float cx, float ry) {
+        if (softOf != grid) {
+            float[][] a = new float[nLanes][rows]; soft = new float[nLanes][rows];
+            for (int l = 0; l < nLanes; l++) for (int r = 0; r < rows; r++) {
+                float s = 0, ws = 0;
+                for (int k = -5; k <= 5; k++) { float w = (float) Math.exp(-k * k / 8.0); s += w * grid[l][Math.max(0, Math.min(rows - 1, r + k))]; ws += w; }
+                a[l][r] = s / ws;
+            }
+            for (int l = 0; l < nLanes; l++) for (int r = 0; r < rows; r++)
+                soft[l][r] = .2f * a[Math.max(0, l - 1)][r] + .6f * a[l][r] + .2f * a[Math.min(nLanes - 1, l + 1)][r];
+            softOf = grid;
+        }
+        cx = Math.max(0, Math.min(nLanes - 1, cx)); ry = Math.max(0, Math.min(rows - 1, ry));
+        int c0 = (int) Math.floor(cx), r0 = (int) Math.floor(ry);
+        int c1 = Math.min(nLanes - 1, c0 + 1), r1 = Math.min(rows - 1, r0 + 1);
+        float fc = cx - c0, fr = ry - r0;
+        float a = soft[laneAtCol(c0)][r0] * (1 - fr) + soft[laneAtCol(c0)][r1] * fr;
+        float b = soft[laneAtCol(c1)][r0] * (1 - fr) + soft[laneAtCol(c1)][r1] * fr;
+        return a * (1 - fc) + b * fc;
+    }
+
     /** Yeşil = normal, mavi = eksi, sarı/kırmızı = artı */
     public static int color(float v, float R) {
         float t = Math.max(-1, Math.min(1, v / R));

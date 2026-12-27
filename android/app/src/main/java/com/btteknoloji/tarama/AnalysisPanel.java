@@ -15,7 +15,7 @@ public class AnalysisPanel extends FrameLayout {
 
     final Context ctx; final Listener lis;
     ScanData d; Bitmap snapshot;
-    float gain = 1f, h3d = .2f, shape = 0f;
+    float gain = 1f, h2d = 0f, h3d = .6f, shape = 0f;
     boolean points = true; TextView pointBtn;            // 2D: yayılım yerine net hedef noktaları
     // seçili bölüm (ses kırpma gibi): hat boyunun 0..1 arası; selH yalnız bu bölümün 3D şeklini değiştirir
     float selA = 0f, selB = 1f, selL = 0f, selR = 1f;   // selL..selR: enine (soldan 0..1)
@@ -91,7 +91,7 @@ public class AnalysisPanel extends FrameLayout {
 
         // kaydırıcılar
         v3d = Ui.text(c, "", 16, Color.WHITE, true); vGain = Ui.text(c, "", 16, Color.WHITE, true); vShape = Ui.text(c, "", 16, Color.WHITE, true);
-        row3d = slider("Derinlik (2D ve 3D)", 100, 20, v3d, p -> { h3d = p / 100f; refresh(); });
+        row3d = slider("Derinlik (2D ve 3D)", 100, 20, v3d, p -> { if (tab == 2) h3d = p / 100f; else h2d = p / 100f; refresh(); });
         v.addView(row3d);
         selTxt = Ui.pillText(c, "", 0xFF0D2A2E, Color.WHITE, Ui.GOLD); selTxt.setTextSize(14); selTxt.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams sll = new LinearLayout.LayoutParams(-2, -2); sll.gravity = Gravity.CENTER_HORIZONTAL; sll.bottomMargin = dp(6);
@@ -159,7 +159,7 @@ public class AnalysisPanel extends FrameLayout {
     int dp(float x) { return Ui.dp(ctx, x); }
 
     public void setData(ScanData data, Bitmap snap) {
-        d = data; snapshot = snap; selLane = d.peakLane; gain = 1f; shape = 0f; h3d = ScanData.depth / 10f; ((SeekBar) row3d.getChildAt(1)).setProgress(ScanData.depth * 10);
+        d = data; snapshot = snap; selLane = d.peakLane; gain = 1f; shape = 0f; h2d = 0f; h3d = .6f;
         selA = 0; selB = 1; selL = 0; selR = 1;
         map2d.cache = null; map2d.zoom = 1; map2d.panX = map2d.panY = 0; map3d.zoom = 1;
         setTab(snap != null ? 0 : 1);
@@ -189,7 +189,8 @@ public class AnalysisPanel extends FrameLayout {
         if (d == null) return;
         pointBtn.setText(points ? "Görünüm: Nokta" : "Görünüm: Yayılım");
         selLabel();
-        v3d.setText(f("%d%%", Math.round(h3d * 100)));
+        v3d.setText(f("%d%%", Math.round((tab == 2 ? h3d : h2d) * 100)));
+        ((SeekBar) row3d.getChildAt(1)).setProgress(Math.round((tab == 2 ? h3d : h2d) * 100));
         ((TextView) row3d.getChildAt(0)).setText(tab == 2 ? "3D yüksekliği" : "Kabartma");
         range.invalidate();
         vGain.setText(f("%.1f×", gain).replace(",0×", "×"));
@@ -383,8 +384,8 @@ public class AnalysisPanel extends FrameLayout {
 
         /** 2D kabartma: artı yerler tümsek, eksi yerler çukur gibi gölgelenir (ışık sol üstten) */
         int relief(int col, int x, int y, int bw, int bh, float v, float R) {
-            float g = h3d;
-            if (g <= 0) return col;
+            float g = h2d;
+            if (g <= 0 || (hasSel() && !inSel((x + .5f) / bw, 1 - (y + .5f) / bh))) return col;
             float k = 10f;                                                   // eğim için örnek aralığı (piksel)
             float lit = val(x + k, y + k, bw, bh) - val(x - k, y - k, bw, bh);   // sol üste bakan yüz aydınlık
             float f = 1 + g * (1.6f * Math.max(-1, Math.min(1, lit / R)) + 0.35f * Math.max(-1, Math.min(1, v / R)));
@@ -392,15 +393,16 @@ public class AnalysisPanel extends FrameLayout {
             return f < 1 ? ScanData.mix(0xFF000000, col, f) : ScanData.mix(col, 0xFFFFFFFF, Math.min(0.6f, f - 1));
         }
         float val(float x, float y, int bw, int bh) {
-            return d.at((x + .5f) / bw * d.nLanes - .5f, (1 - (y + .5f) / bh) * (d.rows - 1));
+            return d.atSoft((x + .5f) / bw * d.nLanes - .5f, (1 - (y + .5f) / bh) * (d.rows - 1));
         }
 
         Bitmap build() {
             int bw = Math.min(480, d.nLanes * 80), bh = 900;                  // yüksek çözünürlük: piksel görünmez
-            float R = d.range(gain);
+            float R1 = d.range(1f), Rs = d.range(gain);
             int[] px = new int[bw * bh]; boolean[] m = new boolean[bw * bh];
             for (int y = 0; y < bh; y++) for (int x = 0; x < bw; x++) {
-                float v = d.at((x + .5f) / bw * d.nLanes - .5f, (1 - (y + .5f) / bh) * (d.rows - 1));
+                float v = d.atSoft((x + .5f) / bw * d.nLanes - .5f, (1 - (y + .5f) / bh) * (d.rows - 1));
+                float R = hasSel() && !inSel((x + .5f) / bw, 1 - (y + .5f) / bh) ? R1 : Rs;
                 px[y * bw + x] = relief(vivid(ScanData.color(v, R)), x, y, bw, bh, v, R); m[y * bw + x] = inShape(v) && inSel((x + .5f) / bw, 1 - (y + .5f) / bh);
             }
             if (shape > 0) for (int y = 0; y < bh; y++) for (int x = 0; x < bw; x++) {
@@ -426,7 +428,9 @@ public class AnalysisPanel extends FrameLayout {
                 p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(dp(2)); p.setColor(Color.WHITE); c.drawCircle(x, y, dp(7), p);
                 p.setStyle(Paint.Style.FILL); p.setTextSize(dp(12)); p.setTextAlign(Paint.Align.CENTER); p.setShadowLayer(dp(3), 0, 0, Color.BLACK);
                 String t = q[3] >= 0 ? f("%d · ≈ %d cm derin", no, Math.round(q[9] * 100)) : f("%d · derinlik ?", no);
-                c.drawText(t + (q[7] > 0 ? "" : " (kaba)"), x, y + dp(32), p);
+                t += q[7] > 0 ? "" : " (kaba)";
+                float half = p.measureText(t) / 2;
+                c.drawText(t, Math.max(half + dp(2), Math.min(getWidth() - half - dp(2), x)), y + dp(32), p);
                 p.clearShadowLayer();
             }
             if (shown == 0) {
@@ -553,11 +557,15 @@ public class AnalysisPanel extends FrameLayout {
             // seçim varsa yalnız seçili yer kabarır (sinyalin kendisi: eksi iner, artı kalkar), dışı dümdüz; "Şekil" abartır
             boolean sel = !flat && hasSel();
             float[][] H = new float[C][Rr];
+            float R1 = d.range(1f), topV = 1f;              // topV: seçili yerin en güçlü değeri; yükseklik ona göre
+            for (int i = 0; i < C; i++) for (int j = 0; j < Rr; j++) if (!sel || inSel((i + .5f) / C, j / (float) (Rr - 1)))
+                topV = Math.max(topV, Math.abs(d.atSoft((i + .5f) / C * d.nLanes - .5f, j / (float) (Rr - 1) * (d.rows - 1))));
             for (int i = 0; i < C; i++) for (int j = 0; j < Rr; j++) {
-                float val = d.at((i + .5f) / C * d.nLanes - .5f, j / (float) (Rr - 1) * (d.rows - 1));
+                float val = d.atSoft((i + .5f) / C * d.nLanes - .5f, j / (float) (Rr - 1) * (d.rows - 1));
                 v[i][j] = val;
                 float x = (i + .5f) / C * W - W / 2, y = j / (float) (Rr - 1) * L - L / 2;
-                float z = flat ? 0 : Math.max(-1.5f, Math.min(1.5f, val / R)) * h3d * M * 0.35f;
+                float t = Math.max(-1, Math.min(1, val / topV * gain));
+                float z = flat ? 0 : Math.signum(t) * Math.max(0, Math.abs(t) - .12f) / .88f * h3d * M * 0.3f;   // zayıf dalgalanma düz kalır
                 float cyy = ug ? getHeight() * 0.36f : cy;
                 float along = j / (float) (Rr - 1);
                 if (!flat) {
@@ -614,7 +622,8 @@ public class AnalysisPanel extends FrameLayout {
             for (int q : idx) {
                 int i = q / (Rr - 1), j = q % (Rr - 1);
                 float val = (v[i][j] + v[i + 1][j] + v[i][j + 1] + v[i + 1][j + 1]) / 4;
-                int col = vivid(ScanData.color(val, R));
+                // seçili yer kendi en güçlü değerine göre renklenir (zayıf mavi de belli olsun); dışı olduğu gibi kalır
+                int col = vivid(ScanData.color(val, !hasSel() ? R : inSel((i + .5f) / C, (j + .5f) / (Rr - 1)) ? Math.max(3f, topV) / gain : R1));
                 if (!flat) {                                  // hafif ışık: çukurun duvarları belli olsun
                     float lit = (H[i + 1][j + 1] - H[i][j]) / (M * 0.03f);
                     lit = Math.max(-1, Math.min(1, lit));
