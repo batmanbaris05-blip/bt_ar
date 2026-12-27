@@ -473,15 +473,6 @@ public class AnalysisPanel extends FrameLayout {
         }
     }
 
-    /** Seçili yerin en güçlü değerlerine göre -1..1: zayıf sinyal düz kalır, güçlü yer toplu ve yumuşak iner/kalkar */
-    float formAt(float val, float hi, float lo) {
-        float pk = val > 0 ? hi : lo, other = val > 0 ? -lo : hi;
-        if (Math.abs(pk) < 1 || Math.abs(pk) < 0.4f * Math.abs(other)) return 0;    // zayıf yan iz şekil yapmaz
-        float from = 0.2f + 0.25f * shape;
-        float t = Math.max(0, Math.min(1, (val / pk - from) / (0.9f - from)));
-        return Math.signum(val) * t * t * (3 - 2 * t);
-    }
-
     /** Şekil alanı: iki tutamaklı çubuk (baştan sona), haritadaki sarı çizgilerle aynı seçim */
     class RangeBar extends View {
         final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG); int grab;
@@ -559,13 +550,9 @@ public class AnalysisPanel extends FrameLayout {
             float ca = (float) Math.cos(yaw), sa = (float) Math.sin(yaw), cb = (float) Math.cos(pitch), sb = (float) Math.sin(pitch);
             float sc = Math.min(getWidth(), getHeight()) * 0.95f / M * zoom, cx = getWidth() / 2f, cy = getHeight() / 2f;
             // seçim + derinlik kaydırıcısı: seçili yerdeki güçlü bölge köşeli blok olur (mavi çöker, kırmızı yükselir)
-            boolean form = !flat && shape > 0;            // "Şekil": seçili yerde yumuşak, toplu çukur / tümsek
-            float hiSel = 0, loSel = 0;
+            // seçim varsa yalnız seçili yer kabarır (sinyalin kendisi: eksi iner, artı kalkar), dışı dümdüz; "Şekil" abartır
+            boolean sel = !flat && hasSel();
             float[][] H = new float[C][Rr];
-            if (form) for (int i = 0; i < C; i++) for (int j = 0; j < Rr; j++) if (inSel((i + .5f) / C, j / (float) (Rr - 1))) {
-                float val = d.at((i + .5f) / C * d.nLanes - .5f, j / (float) (Rr - 1) * (d.rows - 1));
-                hiSel = Math.max(hiSel, val); loSel = Math.min(loSel, val);
-            }
             for (int i = 0; i < C; i++) for (int j = 0; j < Rr; j++) {
                 float val = d.at((i + .5f) / C * d.nLanes - .5f, j / (float) (Rr - 1) * (d.rows - 1));
                 v[i][j] = val;
@@ -573,7 +560,10 @@ public class AnalysisPanel extends FrameLayout {
                 float z = flat ? 0 : Math.max(-1.5f, Math.min(1.5f, val / R)) * h3d * M * 0.35f;
                 float cyy = ug ? getHeight() * 0.36f : cy;
                 float along = j / (float) (Rr - 1);
-                if (form && inSel((i + .5f) / C, along)) z += formAt(val, hiSel, loSel) * shape * M * 0.3f;
+                if (!flat) {
+                    if (sel && !inSel((i + .5f) / C, along)) z = 0;
+                    else z *= 1 + 1.5f * shape;
+                }
                 H[i][j] = z;
                 float x1 = x * ca - y * sa, y1 = x * sa + y * ca;
                 X[i][j] = cx + x1 * sc; Y[i][j] = cyy - (y1 * cb + z * sb) * sc; Z[i][j] = y1 * sb - z * cb;
@@ -625,7 +615,7 @@ public class AnalysisPanel extends FrameLayout {
                 int i = q / (Rr - 1), j = q % (Rr - 1);
                 float val = (v[i][j] + v[i + 1][j] + v[i][j + 1] + v[i + 1][j + 1]) / 4;
                 int col = vivid(ScanData.color(val, R));
-                if (form) {                                   // hafif ışık: çukurun duvarları belli olsun
+                if (!flat) {                                  // hafif ışık: çukurun duvarları belli olsun
                     float lit = (H[i + 1][j + 1] - H[i][j]) / (M * 0.03f);
                     lit = Math.max(-1, Math.min(1, lit));
                     col = lit < 0 ? ScanData.mix(0xFF000000, col, 1 + lit * .22f) : ScanData.mix(col, 0xFFFFFFFF, lit * .18f);
