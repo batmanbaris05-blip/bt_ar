@@ -34,6 +34,18 @@ public class ScanData {
 
     public int row(float s) { return Math.max(0, Math.min(rows - 1, Math.round(s / BIN))); }
 
+    /** Şerit temizleme: her hattın kendi sabit kayması (orta değeri) çıkarılır. Ham ölçümler değişmez. */
+    public static volatile boolean clean = true;
+    public float[] offset;                           // build() doldurur: hattan çıkarılan µT
+
+    static float laneOffset(ArrayList<float[]> p) {
+        if (p.size() < 10) return 0;
+        float[] v = new float[p.size()];
+        for (int i = 0; i < v.length; i++) v[i] = p.get(i)[1];
+        java.util.Arrays.sort(v);
+        return Math.max(-10f, Math.min(10f, v[v.length / 2]));      // büyük fark gerçek cisim olabilir: sınırlı
+    }
+
     public void add(int lane, float s, float v, float u, float h) {
         s = Math.max(0, Math.min(length, s));
         pts[lane].add(new float[]{s, v, u});
@@ -68,6 +80,11 @@ public class ScanData {
                 if (l - d >= 0 && ok[l - d]) best = l - d; else if (l + d < nLanes && ok[l + d]) best = l + d;
             }
             for (int r = 0; r < rows; r++) grid[l][r] = best < 0 ? 0 : grid[best][r];
+        }
+        offset = new float[nLanes];
+        if (clean && nLanes > 1) for (int l = 0; l < nLanes; l++) if (ok[l]) {
+            offset[l] = laneOffset(pts[l]);
+            for (int r = 0; r < rows; r++) grid[l][r] -= offset[l];
         }
         vmin = 0; vmax = 0; float pk = -1;
         for (int l = 0; l < nLanes; l++) for (int r = 0; r < rows; r++) {

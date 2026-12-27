@@ -83,6 +83,9 @@ public class SettingsSheet extends Dialog {
                 () -> { ScanData.sens = Math.max(1, ScanData.sens - 1); save(c); }, () -> { ScanData.sens = Math.min(10, ScanData.sens + 1); save(c); }));
         v.addView(stepper("DERİNLİK (2D ve 3D)", () -> ScanData.depth == 0 ? "Düz" : String.valueOf(ScanData.depth),
                 () -> { ScanData.depth = Math.max(0, ScanData.depth - 1); save(c); }, () -> { ScanData.depth = Math.min(10, ScanData.depth + 1); save(c); }));
+        View sc = toggle("Şerit temizleme", () -> ScanData.clean, x -> { ScanData.clean = x; save(c); });
+        LinearLayout.LayoutParams sl = new LinearLayout.LayoutParams(-1, -2); sl.topMargin = dp(10);
+        v.addView(sc, sl);
         TextView ok = Ui.pillText(c, "TAMAM", Ui.GOLD, 0xFF04181B, 0); ok.setTextSize(20);
         ok.setPadding(0, dp(14), 0, dp(14));
         LinearLayout.LayoutParams ol = new LinearLayout.LayoutParams(-1, -2); ol.topMargin = dp(18);
@@ -98,10 +101,10 @@ public class SettingsSheet extends Dialog {
 
     static void load(Context c) {
         android.content.SharedPreferences p = c.getSharedPreferences("ayar", Context.MODE_PRIVATE);
-        ScanData.sens = p.getInt("hassas", 5); ScanData.depth = p.getInt("derinlik", 2);
+        ScanData.sens = p.getInt("hassas", 5); ScanData.depth = p.getInt("derinlik", 2); ScanData.clean = p.getBoolean("serit", true);
     }
     static void save(Context c) {
-        c.getSharedPreferences("ayar", Context.MODE_PRIVATE).edit().putInt("hassas", ScanData.sens).putInt("derinlik", ScanData.depth).apply();
+        c.getSharedPreferences("ayar", Context.MODE_PRIVATE).edit().putInt("hassas", ScanData.sens).putInt("derinlik", ScanData.depth).putBoolean("serit", ScanData.clean).apply();
     }
 
     int dp(float x) { return Ui.dp(c, x); }

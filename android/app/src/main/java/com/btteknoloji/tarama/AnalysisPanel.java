@@ -217,14 +217,14 @@ public class AnalysisPanel extends FrameLayout {
     float[] dipoleDepth(int lane, int r0) {
         float h = d.phoneHeight();
         if (Math.abs(h - 0.9f) < 1e-4f) return null;          // eski kayıtlarda yükseklik gerçek değil
-        String key = System.identityHashCode(d) + ":" + d.count + ":" + lane + ":" + r0;
+        String key = System.identityHashCode(d) + ":" + d.count + ":" + ScanData.clean + ":" + lane + ":" + r0;
         if (fitCache.containsKey(key)) return fitCache.get(key);
         float x0 = d.side * lane * d.spacing, y0 = r0 * ScanData.BIN;
         java.util.List<float[]> near = new java.util.ArrayList<>();
         int lanes = 0;
         for (int l = 0; l < d.nLanes; l++) {
             int before = near.size();
-            for (float[] p : d.pts[l]) if (Math.hypot(p[2] - x0, p[0] - y0) <= 1.0) near.add(new float[]{p[2], p[0], p[1]});
+            for (float[] p : d.pts[l]) if (Math.hypot(p[2] - x0, p[0] - y0) <= 1.0) near.add(new float[]{p[2], p[0], p[1] - (d.offset == null ? 0 : d.offset[l])});
             if (near.size() - before >= 5) lanes++;
         }
         int skip = near.size() / 250 + 1;                    // telefonda hızlı kalsın
