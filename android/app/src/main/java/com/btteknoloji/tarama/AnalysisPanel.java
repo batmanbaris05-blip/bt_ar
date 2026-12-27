@@ -231,7 +231,7 @@ public class AnalysisPanel extends FrameLayout {
         java.util.List<float[]> use = new java.util.ArrayList<>();
         for (int i = 0; i < near.size(); i += skip) use.add(near.get(i));
         DipoleFit.Result r = lanes >= 2 ? DipoleFit.fit(use, h, x0, y0) : null;
-        float[] out = r == null ? null : new float[]{(float) r.min, (float) r.max};
+        float[] out = r == null ? null : new float[]{(float) r.min, (float) r.max, (float) r.x, (float) r.y};
         fitCache.put(key, out);
         return out;
     }
@@ -246,7 +246,7 @@ public class AnalysisPanel extends FrameLayout {
             float[] g = d.grid[l];
             for (int r = 1; r < g.length - 1; r++) {
                 float v = g[r], a = Math.abs(v), sg = Math.signum(v);
-                if (a >= min && a >= g[r - 1] * sg && a > g[r + 1] * sg) all.add(new float[]{l, r, v, -1, -1});
+                if (a >= min && a >= g[r - 1] * sg && a > g[r + 1] * sg) all.add(new float[]{l, r, v, -1, -1, 0, 0, 0});   // sağa, ileri (m), yer uydurmadan mı
             }
         }
         java.util.Collections.sort(all, (a, b) -> Float.compare(Math.abs(b[2]), Math.abs(a[2])));
@@ -257,6 +257,8 @@ public class AnalysisPanel extends FrameLayout {
             float[] z = dipoleDepth((int) q[0], (int) q[1]);      // önce bütün noktalara uydurma
             if (z == null) z = depthAt((int) q[0], (int) q[1]);  // olmazsa genişlikten
             if (z != null) { q[3] = z[0]; q[4] = z[1]; }
+            float[] at = z != null && z.length > 2 ? new float[]{z[2], z[3]} : d.peakPos((int) q[0], (int) q[1]);
+            q[5] = at[0]; q[6] = at[1]; q[7] = z != null && z.length > 2 ? 1 : 0;
             out.add(q);
             if (out.size() == 4) break;
         }
@@ -485,7 +487,9 @@ public class AnalysisPanel extends FrameLayout {
                 c.drawPath(path, lp);
             }
             if (ug) {                                   // her anomali kendi tahmini derinliğinde
+                int no = 0;
                 for (float[] q : found) {
+                    no++;
                     float x = (d.laneAtCol((int) q[0]) + .5f) / d.nLanes * W - W / 2;
                     float y = q[1] / (d.rows - 1) * L - L / 2;
                     boolean known = q[3] >= 0;
@@ -500,8 +504,18 @@ public class AnalysisPanel extends FrameLayout {
                     lp.setShadowLayer(dp(3), 0, 0, Color.BLACK);
                     String kind = f("%s %+.1f µT", q[2] > 0 ? "Artı" : "Eksi", q[2]);
                     c.drawText(known ? f("%s · %d–%d cm", kind, Math.round(q[3] * 100), Math.round(q[4] * 100)) : kind + " · derinlik ?", m[0], m[1] + dp(25), lp);
+                    lp.setColor(Color.BLACK); c.drawText(String.valueOf(no), m[0], m[1] + dp(4), lp);
                     lp.clearShadowLayer();
                 }
+                // hedeflerin yeri: kazmadan önce ölçülecek mesafeler
+                lp.setStyle(Paint.Style.FILL); lp.setTextAlign(Paint.Align.LEFT); lp.setTextSize(dp(13));
+                float ly = getHeight() - dp(44) - (found.size() - 1) * dp(18);
+                lp.setShadowLayer(dp(3), 0, 0, Color.BLACK); lp.setColor(Color.WHITE);
+                for (int i2 = 0; i2 < found.size(); i2++) {
+                    float[] q = found.get(i2);
+                    c.drawText((i2 + 1) + ")  " + ScanData.where(q[5], q[6]) + (q[7] > 0 ? "" : "  (kaba)"), dp(10), ly + i2 * dp(18), lp);
+                }
+                lp.clearShadowLayer(); lp.setTextAlign(Paint.Align.CENTER);
             }
             lp.setStyle(Paint.Style.FILL); lp.setColor(0xFFBBBBBB); lp.setTextSize(dp(11)); lp.setTextAlign(Paint.Align.CENTER);
             if (ug) c.drawText(found.isEmpty() ? "Belirgin sinyal yok: derinlik gösterilmiyor"

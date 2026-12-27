@@ -46,6 +46,25 @@ public class ScanData {
         return Math.max(-10f, Math.min(10f, v[v.length / 2]));      // büyük fark gerçek cisim olabilir: sınırlı
     }
 
+    /** Tepenin yeri: {başlangıçtan sağa (eksi = sola), ileri} metre; komşu nokta ve hatlarla araya denk getirilir */
+    public float[] peakPos(int lane, int r) {
+        float sg = Math.signum(grid[lane][r]), v = grid[lane][r] * sg;
+        float dr = r > 0 && r < grid[lane].length - 1 ? shift(grid[lane][r - 1] * sg, v, grid[lane][r + 1] * sg) : 0;
+        float dl = lane > 0 && lane < nLanes - 1 && hasLane(lane - 1) && hasLane(lane + 1) ? shift(grid[lane - 1][r] * sg, v, grid[lane + 1][r] * sg) : 0;
+        return new float[]{side * (lane + dl) * spacing, (r + dr) * BIN};
+    }
+    /** Üç noktadan geçen parabolün tepesi ortadakinden ne kadar uzakta (-0.5..0.5 adım) */
+    private static float shift(float a, float b, float c) {
+        float k = a - 2 * b + c;
+        return k >= -1e-6f ? 0 : Math.max(-0.5f, Math.min(0.5f, (a - c) / (2 * k)));
+    }
+    /** "1,2 m ileride, 30 cm sağda" */
+    public static String where(float right, float forward) {
+        int cm = Math.round(right * 20) * 5;                // 5 cm'ye yuvarlanır
+        String side = cm == 0 ? "ilk hattın üstünde" : Math.abs(cm) + " cm " + (cm > 0 ? "sağda" : "solda");
+        return String.format(new java.util.Locale("tr"), "%.2f m ileride, %s", Math.max(0, Math.round(forward * 20) / 20f), side);
+    }
+
     public void add(int lane, float s, float v, float u, float h) {
         s = Math.max(0, Math.min(length, s));
         pts[lane].add(new float[]{s, v, u});
