@@ -86,6 +86,7 @@ public class ArActivity extends Activity implements SensorEventListener {
     volatile float camH = 0.3f;        // telefonun zemine göre yüksekliği (m)
     volatile long lastPoseT;      // son geçerli kamera konumu: eskiyse ölçüm kaydedilmez
     ScanData data;
+    volatile float dragLen;                      // çizgi uzatılırken şimdiki uzunluk (m)
     volatile long jumpUntil;                     // takip sıçradıysa bu ana kadar ölçüm kaydedilmez
     float[] refPos;                              // sıfırlama noktası, başlangıç çapasına göre (sağa, ileri)
     boolean checking;                            // kayma kontrolü ölçümü sürüyor
@@ -658,8 +659,7 @@ public class ArActivity extends Activity implements SensorEventListener {
                 // şerit metre: çizgiyi uzatırken uzunluk, yürürken gidilen ve toplam
                 String meter = null; Locale tr = new Locale("tr", "TR");
                 if (phase == DRAG) {
-                    float len; synchronized (O) { len = (float) Math.hypot(P1[0] - P0[0], P1[2] - P0[2]); }
-                    meter = String.format(tr, "%.1f m", len);
+                    meter = String.format(tr, "%.1f m", dragLen);
                 } else if (phase == DRAWN) meter = String.format(tr, "Hat boyu %.1f m", laneLen);
                 else if (phase == SCAN && laneState == WALK && !lost && lineOk)
                     meter = String.format(tr, "%.1f / %.1f m", Math.max(0, Math.min(curS, laneLen)), laneLen);
@@ -1048,7 +1048,8 @@ public class ArActivity extends Activity implements SensorEventListener {
             }
             if (ph == DRAG) {
                 setFrame(P0, P1);
-                drawFirst((float) Math.hypot(P1[0] - P0[0], P1[2] - P0[2]));
+                dragLen = (float) Math.hypot(P1[0] - P0[0], P1[2] - P0[2]);
+                drawFirst(dragLen);
             } else if (ph >= DRAWN && !lineOk) {
                 hint.postInvalidate();
             } else if (ph >= DRAWN) {
