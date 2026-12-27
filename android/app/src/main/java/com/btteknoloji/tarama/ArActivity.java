@@ -80,6 +80,7 @@ public class ArActivity extends Activity implements SensorEventListener {
     long lastStepT;
     final float[] labelVp = new float[16];      // sonuç haritasındaki değer etiketleri için kamera matrisi
     volatile boolean lineOk = true;    // başlangıç çapası takipte mi; değilse çizgi gösterilmez
+    volatile float camH = 0.3f;        // telefonun zemine göre yüksekliği (m)
     volatile long lastPoseT;      // son geçerli kamera konumu: eskiyse ölçüm kaydedilmez
     ScanData data;
     volatile float[][] bSum; volatile int[][] bCnt;      // canlı renkler için 10 cm'lik kutular
@@ -490,7 +491,7 @@ public class ArActivity extends Activity implements SensorEventListener {
             if (curS < -0.15f || curS > laneLen + 0.2f) return;
             if (Math.abs(curOff) > Math.max(0.4f, spacing)) return;      // hattan çok uzak: kaydetme
             float s = Math.max(0, Math.min(laneLen, curS));
-            data.add(lane, s, d, laneU[lane] + curOff, 0.9f);
+            data.add(lane, s, d, laneU[lane] + curOff, camH);   // derinlik hesabı gerçek telefon yüksekliğini kullanır
             int k = Math.min(bSum[lane].length - 1, (int) (s / 0.1f));
             bSum[lane][k] += d; bCnt[lane][k]++;
             float a = Math.abs(d), thr = ScanData.scale(Math.max(2f, noise * 3), noise);   // hassasiyet bip eşiğini de değiştirir
@@ -869,6 +870,7 @@ public class ArActivity extends Activity implements SensorEventListener {
                 return;   // kısa kopmada dokunuşlar kuyrukta bekler
             }
             float[] t = cam.getPose().getTranslation(); camY = t[1];
+            if (phase >= DRAWN && lineOk) camH = Math.max(0.05f, Math.min(1.6f, camY - O[1]));
             Pose dpo = cam.getDisplayOrientedPose(); float[] zz = dpo.getZAxis(), yy = dpo.getYAxis();
             lookDown = -zz[1];
             float fx = -zz[0] + yy[0], fz = -zz[2] + yy[2], l = (float) Math.hypot(fx, fz);
