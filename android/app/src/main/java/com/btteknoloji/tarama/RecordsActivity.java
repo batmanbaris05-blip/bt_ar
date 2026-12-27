@@ -16,6 +16,7 @@ public class RecordsActivity extends Activity {
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
+        SettingsSheet.load(this);
         page = new FrameLayout(this); page.setBackgroundColor(0xFF020A0E);
         ScrollView sv = new ScrollView(this);
         list = new LinearLayout(this); list.setOrientation(LinearLayout.VERTICAL);

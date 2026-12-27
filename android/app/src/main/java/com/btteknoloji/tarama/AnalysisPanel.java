@@ -148,7 +148,7 @@ public class AnalysisPanel extends FrameLayout {
     int dp(float x) { return Ui.dp(ctx, x); }
 
     public void setData(ScanData data, Bitmap snap) {
-        d = data; snapshot = snap; selLane = d.peakLane; gain = 1f; shape = 0f; h3d = .2f;
+        d = data; snapshot = snap; selLane = d.peakLane; gain = 1f; shape = 0f; h3d = ScanData.depth / 10f; ((SeekBar) row3d.getChildAt(1)).setProgress(ScanData.depth * 10);
         barA.setProgress(0); barB.setProgress(100); barH.setProgress(50); selA = 0; selB = 1; selH = 0;
         map2d.cache = null; map2d.zoom = 1; map2d.panX = map2d.panY = 0; map3d.zoom = 1;
         setTab(snap != null ? 0 : 1);

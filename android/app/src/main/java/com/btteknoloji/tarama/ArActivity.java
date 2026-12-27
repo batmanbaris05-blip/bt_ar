@@ -159,7 +159,7 @@ public class ArActivity extends Activity implements SensorEventListener {
         lower.addView(sensBar);
         less.setOnClickListener(v -> setSens(ScanData.sens - 1));
         more.setOnClickListener(v -> setSens(ScanData.sens + 1));
-        setSens(getPreferences(MODE_PRIVATE).getInt("hassas", 5));
+        SettingsSheet.load(this); setSens(ScanData.sens);
         camBar = new LinearLayout(this); camBar.setGravity(Gravity.CENTER);
         TextView anaBtn = Ui.pillText(this, "Analiz", Ui.GOLD, 0xFF04181B, 0);
         TextView newBtn = Ui.pillText(this, "Yeni tarama", Ui.DARK, Ui.GOLD, Ui.GOLD);
@@ -226,10 +226,12 @@ public class ArActivity extends Activity implements SensorEventListener {
     void toast(String s) { Toast.makeText(this, s, Toast.LENGTH_SHORT).show(); }
 
     void settings() {
-        new SettingsSheet(this, wantLanes, spacing, laneLen, stepLen, guideOn, beepOn, (n, sp, len, stp, g, bp) -> {
+        SettingsSheet sheet = new SettingsSheet(this, wantLanes, spacing, laneLen, stepLen, guideOn, beepOn, (n, sp, len, stp, g, bp) -> {
             wantLanes = Math.max(1, Math.min(MAX_LANES, n)); spacing = sp; laneLen = len; stepLen = stp; guideOn = g; beepOn = bp;
             getPreferences(MODE_PRIVATE).edit().putBoolean("rehber", g).apply();
-        }).show();
+        });
+        sheet.setOnDismissListener(x -> setSens(ScanData.sens));
+        sheet.show();
     }
     void setSide(int s) {
         if (phase >= SCAN) { toast("Tarama başladı, yön değişmez"); return; }
@@ -381,7 +383,7 @@ public class ArActivity extends Activity implements SensorEventListener {
     void setSens(int v) {
         ScanData.sens = Math.max(1, Math.min(10, v));
         sensTxt.setText("Hassasiyet " + ScanData.sens);
-        getPreferences(MODE_PRIVATE).edit().putInt("hassas", ScanData.sens).apply();
+        SettingsSheet.save(this);
     }
     void showPanel() { if (data != null && data.grid != null) { panel.redraw(); panel.setVisibility(View.VISIBLE); } }
     @Override public void onBackPressed() { if (panel.getVisibility() == View.VISIBLE) panel.setVisibility(View.GONE); else super.onBackPressed(); }
@@ -496,7 +498,7 @@ public class ArActivity extends Activity implements SensorEventListener {
             data.add(lane, s, d, laneU[lane] + curOff, 0.9f);
             int k = Math.min(bSum[lane].length - 1, (int) (s / 0.1f));
             bSum[lane][k] += d; bCnt[lane][k]++;
-            float a = Math.abs(d), thr = Math.max(2f, noise * 3);
+            float a = Math.abs(d), thr = ScanData.scale(Math.max(2f, noise * 3), noise);   // hassasiyet bip eşiğini de değiştirir
             if (beepOn && a > thr && now - lastTick > Math.max(90, 700 - a * 30)) { lastTick = now; Beeper.tone(600 + Math.min(a, 20) * 60, 55); }
         }
     }

@@ -44,6 +44,11 @@ public class SettingsSheet extends Dialog {
         LinearLayout.LayoutParams pl = new LinearLayout.LayoutParams(-1, dp(150)); pl.setMargins(0, dp(14), 0, dp(6));
         v.addView(prev, pl);
 
+        load(c);
+        v.addView(stepper("HASSASİYET (1-10)", () -> ScanData.sens + (ScanData.sens == 5 ? " · normal" : ""),
+                () -> { ScanData.sens = Math.max(1, ScanData.sens - 1); save(c); }, () -> { ScanData.sens = Math.min(10, ScanData.sens + 1); save(c); }));
+        v.addView(stepper("DERİNLİK (2D ve 3D kabartma)", () -> ScanData.depth == 0 ? "Düz" : String.valueOf(ScanData.depth),
+                () -> { ScanData.depth = Math.max(0, ScanData.depth - 1); save(c); }, () -> { ScanData.depth = Math.min(10, ScanData.depth + 1); save(c); }));
         v.addView(stepper("HAT SAYISI", () -> n + " hat", () -> n = Math.max(2, n - 1), () -> n = Math.min(10, n + 1)));
         v.addView(stepper("HAT ARALIĞI", () -> Math.round(sp * 100) + " cm", () -> sp = Math.max(0.25f, sp - 0.25f), () -> sp = Math.min(1f, sp + 0.25f)));
         v.addView(stepper("HAT UZUNLUĞU", () -> String.format(TR, "%.0f m", len), () -> len = Math.max(1, len - 1), () -> len = Math.min(30, len + 1)));
@@ -66,6 +71,14 @@ public class SettingsSheet extends Dialog {
             w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
             w.setLayout(c.getResources().getDisplayMetrics().widthPixels - dp(24), ViewGroup.LayoutParams.WRAP_CONTENT);
         }
+    }
+
+    static void load(Context c) {
+        android.content.SharedPreferences p = c.getSharedPreferences("ayar", Context.MODE_PRIVATE);
+        ScanData.sens = p.getInt("hassas", 5); ScanData.depth = p.getInt("derinlik", 2);
+    }
+    static void save(Context c) {
+        c.getSharedPreferences("ayar", Context.MODE_PRIVATE).edit().putInt("hassas", ScanData.sens).putInt("derinlik", ScanData.depth).apply();
     }
 
     int dp(float x) { return Ui.dp(c, x); }
