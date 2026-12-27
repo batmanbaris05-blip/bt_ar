@@ -79,6 +79,7 @@ public class ArActivity extends Activity implements SensorEventListener {
     volatile float curS, curOff, maxS, progress;
     long lastStepT;
     final float[] labelVp = new float[16];      // sonuç haritasındaki değer etiketleri için kamera matrisi
+    volatile boolean lineOk = true;    // başlangıç çapası takipte mi; değilse çizgi gösterilmez
     volatile long lastPoseT;      // son geçerli kamera konumu: eskiyse ölçüm kaydedilmez
     ScanData data;
     volatile float[][] bSum; volatile int[][] bCnt;      // canlı renkler için 10 cm'lik kutular
@@ -248,19 +249,12 @@ public class ArActivity extends Activity implements SensorEventListener {
     static final String[] MODES = {"varsayılan", "odak otomatik", "derinlik kapalı", "görüntü sabitleme (EIS)", "odak otomatik + derinlik kapalı", "sade (ARCore varsayılanı)"};
     int modeIdx = 0;
     Config buildConfig(int m) {
+        // sahada noktayı bırakmayan çizgi testiyle birebir aynı ayar
         Config c = new Config(session);
-        c.setInstantPlacementMode(Config.InstantPlacementMode.DISABLED);      // tahmini yerleştirme kaydırıyordu
-        if (m == 5) return c;                                                // ARCore'un kendi varsayılanları
         c.setPlaneFindingMode(Config.PlaneFindingMode.HORIZONTAL);
-        c.setUpdateMode(Config.UpdateMode.BLOCKING);
-        c.setLightEstimationMode(Config.LightEstimationMode.DISABLED);
-        c.setFocusMode((m == 1 || m == 4) ? Config.FocusMode.AUTO : Config.FocusMode.FIXED);
-        boolean depth = !(m == 2 || m == 4);
-        c.setDepthMode(depth && session.isDepthModeSupported(Config.DepthMode.AUTOMATIC) ? Config.DepthMode.AUTOMATIC : Config.DepthMode.DISABLED);
-        if (m == 3) {
-            try { if (session.isImageStabilizationModeSupported(Config.ImageStabilizationMode.EIS)) c.setImageStabilizationMode(Config.ImageStabilizationMode.EIS); }
-            catch (Throwable ignored) { }
-        }
+        c.setInstantPlacementMode(Config.InstantPlacementMode.DISABLED);
+        c.setUpdateMode(Config.UpdateMode.LATEST_CAMERA_IMAGE);
+        c.setFocusMode(Config.FocusMode.AUTO);
         return c;
     }
     /** Bilgi kutusuna uzun basınca: sıradaki ARCore ayar modunu dene */
@@ -418,7 +412,7 @@ public class ArActivity extends Activity implements SensorEventListener {
         else if (refView.mode == 2 && now > refShowUntil) { refView.mode = 0; refView.setVisibility(View.GONE); }
 
         int ph = phase;
-        if (ph == SCAN && camTrack) {
+        if (ph == SCAN && camTrack && lineOk) {
             laneCoords();
             if (laneState == WALK && !paused) {
                 // konumu en çok 1,5 m/sn ile izler: ani sıçrama hattı doldurmaz, geride de kalmaz
@@ -466,7 +460,7 @@ public class ArActivity extends Activity implements SensorEventListener {
         if (now - lastTextUpd > 250) { lastTextUpd = now; setT(statusTxt, s); setT(lenTxt, r); setT(dbgTxt, dbg); }
         int total = ph < DRAWN ? wantLanes : nLanes;
         setT(pillHat, f("Hat %d / %d", Math.min(total, lane + 1), total) + (ph <= DRAWN ? "  ›" : ""));
-        hint.setVisibility(ph == CAMERA || (!camTrack && ph != RESULT) || (ph == RESULT && camTrack && panel.getVisibility() != View.VISIBLE) ? View.VISIBLE : View.GONE);
+        hint.setVisibility(ph == CAMERA || !lineOk || (!camTrack && ph != RESULT) || (ph == RESULT && camTrack && panel.getVisibility() != View.VISIBLE) ? View.VISIBLE : View.GONE);
         hint.lost = !camTrack; hint.invalidate();
         retakeBtn.setVisibility(ph == DRAWN ? View.VISIBLE : View.INVISIBLE);
         mini.setVisibility(ph >= DRAWN ? View.VISIBLE : View.INVISIBLE);
@@ -488,7 +482,7 @@ public class ArActivity extends Activity implements SensorEventListener {
         lastRead = now;
         smooth = filt.add(t); has = true;
         if (refCollecting) synchronized (refList) { refList.add(smooth); }
-        if (phase == SCAN && laneState == WALK && !paused && camTrack && now - lastPoseT <= 150 && !Float.isNaN(base) && now - lastSample >= 40) {
+        if (phase == SCAN && laneState == WALK && !paused && camTrack && lineOk && now - lastPoseT <= 150 && !Float.isNaN(base) && now - lastSample >= 40) {
             lastSample = now;
             float d = smooth - base;
             laneCoords();
@@ -513,7 +507,7 @@ public class ArActivity extends Activity implements SensorEventListener {
         boolean lost;
         /** Yerdeki renkli haritanın üstüne, hat boyunca 50 cm'de bir ölçülen değer */
         void values(Canvas c) {
-            ScanData sd = data; if (sd == null || sd.grid == null || !camTrack) return;
+            ScanData sd = data; if (sd == null || sd.grid == null || !camTrack || !lineOk) return;
             float d = getResources().getDisplayMetrics().density, w = getWidth(), h = getHeight();
             float[] m = new float[16]; synchronized (labelVp) { System.arraycopy(labelVp, 0, m, 0, 16); }
             float[] in = new float[4], out = new float[4];
@@ -541,11 +535,11 @@ public class ArActivity extends Activity implements SensorEventListener {
         @Override protected void onDraw(Canvas c) {
             if (phase == RESULT) { values(c); return; }
             if (phase != CAMERA) {
-                if (lost && phase != RESULT) {      // çizgiler neden kayboldu belli olsun
+                if ((lost || !lineOk) && phase != RESULT) {      // çizgiler neden kayboldu belli olsun
                     float d = getResources().getDisplayMetrics().density;
                     p.setStyle(Paint.Style.FILL); p.setTextAlign(Paint.Align.CENTER); p.setTypeface(Ui.font(getContext(), true));
                     p.setColor(Color.WHITE); p.setTextSize(18 * d); p.setShadowLayer(4 * d, 0, 0, Color.BLACK);
-                    c.drawText("Takip koptu: zemine doğru tutun", getWidth() / 2f, getHeight() * 0.42f, p);
+                    c.drawText(lost ? "Takip koptu: zemine doğru tutun" : "Çizgi aranıyor: başlangıç noktasına bakın", getWidth() / 2f, getHeight() * 0.42f, p);
                     p.clearShadowLayer();
                 }
                 return;
@@ -743,8 +737,6 @@ public class ArActivity extends Activity implements SensorEventListener {
                 if (modeIdx < 0 || modeIdx >= MODES.length) modeIdx = 0;
                 session.configure(buildConfig(modeIdx));
                 loadCamConfigs();
-                int saved = getPreferences(MODE_PRIVATE).getInt("camcfg", -1);
-                if (saved >= 0 && saved < camCfgs.size()) { camIdx = saved; session.setCameraConfig(camCfgs.get(saved)); }
                 updateCamInfo();
             }
             session.resume(); gl.onResume();
@@ -890,6 +882,7 @@ public class ArActivity extends Activity implements SensorEventListener {
             // tahmini zemin kullanıldıysa gerçek zemin bulununca yükseklik bir kez düzeltilir
             if (ph == DRAWN && anchor != null && (builtSide != side || builtCount != wantLanes || builtSpacing != spacing)) buildLanes();
             if (ph >= DRAWN) followAnchor();
+            lineOk = ph < DRAWN || anchor == null || anchor.getTrackingState() == TrackingState.TRACKING;
             if (ph == DRAG && anchor != null && anchor.getTrackingState() == TrackingState.TRACKING) {
                 // çizgiyi uzatırken de iki uç çapadan okunur: ARCore dünyayı düzeltse bile çizgi zeminde sabit kalır
                 Pose ap = anchor.getPose();
@@ -900,6 +893,8 @@ public class ArActivity extends Activity implements SensorEventListener {
             if (ph == DRAG) {
                 setFrame(P0, P1);
                 drawFirst((float) Math.hypot(P1[0] - P0[0], P1[2] - P0[2]));
+            } else if (ph >= DRAWN && !lineOk) {
+                hint.postInvalidate();
             } else if (ph >= DRAWN) {
                 if (ph == RESULT) {
                     drawHeat();
@@ -970,19 +965,21 @@ public class ArActivity extends Activity implements SensorEventListener {
         /** Her hat kendi çapasından okunur; yön ilk çizginin iki ucundan */
         void followAnchor() {
             if (anchor == null || endAnchor == null) return;
-            if (anchor.getTrackingState() == TrackingState.TRACKING && endAnchor.getTrackingState() == TrackingState.TRACKING) {
-                float[] o = anchor.getPose().getTranslation(), e = endAnchor.getPose().getTranslation();
-                float dx = e[0] - o[0], dz = e[2] - o[2], l = (float) Math.hypot(dx, dz);
-                if (l < 0.05f) return;
-                synchronized (O) {
-                    System.arraycopy(o, 0, O, 0, 3);
-                    D[0] = dx / l; D[1] = 0; D[2] = dz / l; Rv[0] = -D[2]; Rv[1] = 0; Rv[2] = D[0];
+            if (anchor.getTrackingState() != TrackingState.TRACKING) return;
+            float[] o = anchor.getPose().getTranslation();
+            synchronized (O) {
+                System.arraycopy(o, 0, O, 0, 3);
+                if (endAnchor.getTrackingState() == TrackingState.TRACKING) {      // yön: iki uç da görülüyorsa güncellenir
+                    float[] e = endAnchor.getPose().getTranslation();
+                    float dx = e[0] - o[0], dz = e[2] - o[2], l = (float) Math.hypot(dx, dz);
+                    if (l >= 0.05f) { D[0] = dx / l; D[1] = 0; D[2] = dz / l; Rv[0] = -D[2]; Rv[1] = 0; Rv[2] = D[0]; }
                 }
             }
             // tarama başlamadan önce hatlar yürüme yönüne göre sıralanır
             if (phase == DRAWN) java.util.Collections.sort(lanes, (p, q) -> Float.compare(side * across(p), side * across(q)));
             int n = Math.min(lanes.size(), MAX_LANES);
             for (int i = 0; i < n; i++) {
+                if (lanes.get(i).getTrackingState() != TrackingState.TRACKING) continue;
                 float[] t = lanes.get(i).getPose().getTranslation();
                 laneU[i] = across(lanes.get(i));
                 laneW[i] = (t[0] - O[0]) * D[0] + (t[2] - O[2]) * D[2];
