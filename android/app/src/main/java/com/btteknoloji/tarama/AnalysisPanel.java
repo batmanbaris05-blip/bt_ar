@@ -16,6 +16,7 @@ public class AnalysisPanel extends FrameLayout {
     final Context ctx; final Listener lis;
     ScanData d; Bitmap snapshot;
     float gain = 1f, h3d = .2f, shape = 0f;
+    boolean points = true; TextView pointBtn;            // 2D: yayılım yerine net hedef noktaları
     // seçili bölüm (ses kırpma gibi): hat boyunun 0..1 arası; selH yalnız bu bölümün 3D şeklini değiştirir
     float selA = 0f, selB = 1f, selH = 0f, selD = -1f;   // selD: seçili bölümün kendi derinliği (-1 = genelle aynı)
     boolean hasSel() { return selA > 0.001f || selB < 0.999f; }
@@ -81,6 +82,11 @@ public class AnalysisPanel extends FrameLayout {
         content.addView(snapBox, new LayoutParams(-1, -1));
         content.addView(map2d, new LayoutParams(-1, -1));
         content.addView(map3d, new LayoutParams(-1, -1));
+
+        pointBtn = Ui.pillText(c, "", 0xFF0D2A2E, Color.WHITE, Ui.GOLD);
+        LinearLayout.LayoutParams pbl = new LinearLayout.LayoutParams(-2, -2); pbl.gravity = Gravity.CENTER_HORIZONTAL; pbl.bottomMargin = dp(6);
+        v.addView(pointBtn, pbl);
+        pointBtn.setOnClickListener(x -> { points = !points; refresh(); });
 
         // kaydırıcılar
         v3d = Ui.text(c, "", 16, Color.WHITE, true); vGain = Ui.text(c, "", 16, Color.WHITE, true); vShape = Ui.text(c, "", 16, Color.WHITE, true);
@@ -169,6 +175,7 @@ public class AnalysisPanel extends FrameLayout {
         snapBox.setVisibility(t == 0 ? VISIBLE : GONE);
         map2d.setVisibility(t == 1 ? VISIBLE : GONE);
         map3d.setVisibility(t == 2 || t == 3 ? VISIBLE : GONE);
+        pointBtn.setVisibility(t == 1 ? VISIBLE : GONE);
         row3d.setVisibility(t == 1 || t == 2 ? VISIBLE : GONE);
         rowA.setVisibility(t == 1 || t == 2 ? VISIBLE : GONE); rowB.setVisibility(t == 1 || t == 2 ? VISIBLE : GONE);
         rowH.setVisibility(t == 2 ? VISIBLE : GONE);
@@ -178,6 +185,7 @@ public class AnalysisPanel extends FrameLayout {
 
     void refresh() {
         if (d == null) return;
+        pointBtn.setText(points ? "Görünüm: Nokta" : "Görünüm: Yayılım");
         vA.setText(f("%.2f m", selA * d.length)); vB.setText(f("%.2f m", selB * d.length));
         ((SeekBar) row3d.getChildAt(1)).setProgress(Math.round((hasSel() && selD >= 0 ? selD : h3d) * 100));
         vH.setText(selH == 0 ? "Düz" : f("%+d%%", Math.round(selH * 100)));
@@ -272,6 +280,9 @@ public class AnalysisPanel extends FrameLayout {
         return out;
     }
 
+    /** Hattın sağa doğru konumunu (m) haritanın 0..1 enine çevirir */
+    float fracX(float right) { return ((d.side > 0 ? 0 : d.nLanes - 1) + right / d.spacing + .5f) / d.nLanes; }
+
     /** Rengi canlandırır: tam doygunluk ve parlaklık */
     static int vivid(int color) {
         float[] hsv = new float[3]; Color.colorToHSV(color, hsv);
@@ -351,6 +362,30 @@ public class AnalysisPanel extends FrameLayout {
             return Bitmap.createBitmap(px, bw, bh, Bitmap.Config.ARGB_8888);
         }
 
+        /** Yayılımı karartır; her cismi tahmin edilen yerinde artı işaretli tek nokta olarak gösterir */
+        void drawPoints(Canvas c, float x0, float y0, float rw, float rh) {
+            p.setStyle(Paint.Style.FILL); p.setColor(0xC0000000); c.drawRect(x0, y0, x0 + rw, y0 + rh, p);
+            int no = 0, shown = 0;
+            for (float[] q : anomalies()) {
+                no++;
+                if (q[8] > 0) continue;                       // yan iz: ayrı cisim gibi noktalanmaz
+                shown++;
+                float x = x0 + rw * Math.max(0, Math.min(1, fracX(q[5]))), y = y0 + rh * (1 - Math.max(0, Math.min(1, q[6] / d.length)));
+                p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(dp(1.5f)); p.setColor(Color.WHITE);
+                c.drawLine(x - dp(18), y, x + dp(18), y, p); c.drawLine(x, y - dp(18), x, y + dp(18), p);
+                p.setStyle(Paint.Style.FILL); p.setColor(vivid(q[2] > 0 ? 0xFFFF3B28 : 0xFF2A7BFF)); c.drawCircle(x, y, dp(7), p);
+                p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(dp(2)); p.setColor(Color.WHITE); c.drawCircle(x, y, dp(7), p);
+                p.setStyle(Paint.Style.FILL); p.setTextSize(dp(12)); p.setTextAlign(Paint.Align.CENTER); p.setShadowLayer(dp(3), 0, 0, Color.BLACK);
+                String t = q[3] >= 0 ? f("%d · ≈ %d cm derin", no, Math.round(q[9] * 100)) : f("%d · derinlik ?", no);
+                c.drawText(t + (q[7] > 0 ? "" : " (kaba)"), x, y + dp(32), p);
+                p.clearShadowLayer();
+            }
+            if (shown == 0) {
+                p.setColor(Color.WHITE); p.setTextSize(dp(13)); p.setTextAlign(Paint.Align.CENTER);
+                c.drawText("Noktalanacak belirgin sinyal yok", x0 + rw / 2, y0 + rh / 2, p);
+            }
+        }
+
         @Override protected void onDraw(Canvas c) {
             if (d == null) return;
             c.save(); c.translate(panX, panY); c.scale(zoom, zoom, getWidth() / 2f, getHeight() / 2f);
@@ -366,6 +401,7 @@ public class AnalysisPanel extends FrameLayout {
             p.setMaskFilter(null);
             RectF r = new RectF(x0, y0, x0 + rw, y0 + rh);
             c.drawBitmap(cache, null, r, bp);
+            if (points) drawPoints(c, x0, y0, rw, rh);
             if (selA > 0 || selB < 1) {
                 float ya = y0 + rh * (1 - selA), yb = y0 + rh * (1 - selB);
                 p.setStyle(Paint.Style.FILL); p.setColor(0x99000000);
@@ -484,7 +520,7 @@ public class AnalysisPanel extends FrameLayout {
                 if (shape > 0 && !inShape(val)) col = ScanData.mix(0xFF000000, col, .35f);
                 path.reset();
                 path.moveTo(X[i][j], Y[i][j]); path.lineTo(X[i + 1][j], Y[i + 1][j]); path.lineTo(X[i + 1][j + 1], Y[i + 1][j + 1]); path.lineTo(X[i][j + 1], Y[i][j + 1]); path.close();
-                p.setStyle(Paint.Style.FILL); p.setColor(col); if (ug) p.setAlpha(150); c.drawPath(path, p);
+                p.setStyle(Paint.Style.FILL); p.setColor(col); if (ug) p.setAlpha(flat ? 70 : 150); c.drawPath(path, p);
                 if (!ug) { p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(1f); c.drawPath(path, p); }   // aynı renk: ek yerleri kapanır, ızgara görünmez
             }
             // hat sınırları
@@ -499,8 +535,8 @@ public class AnalysisPanel extends FrameLayout {
                 int no = 0;
                 for (float[] q : found) {
                     no++;
-                    float x = (d.laneAtCol((int) q[0]) + .5f) / d.nLanes * W - W / 2;
-                    float y = q[1] / (d.rows - 1) * L - L / 2;
+                    float x = Math.max(0, Math.min(1, fracX(q[5]))) * W - W / 2;
+                    float y = Math.max(0, Math.min(1, q[6] / d.length)) * L - L / 2;
                     boolean known = q[3] >= 0;
                     float[] s0 = proj(x, y, 0, sc), a = proj(x, y, -Math.max(0, q[3]) * zs, sc),
                             b = proj(x, y, -Math.max(0, q[4]) * zs, sc), m = proj(x, y, known ? -q[9] * zs : 0, sc);
@@ -598,8 +634,9 @@ public class AnalysisPanel extends FrameLayout {
         c.drawText(f("%.2f × %.2f m · %d ölçüm · %+.1f / %+.1f µT", d.length, d.width(), d.count, d.vmin, d.vmax), 540, 130, p);
         map2d.cache = null;
         float a0 = selA, b0 = selB; selA = 0; selB = 1;
+        boolean pts0 = points; points = false;          // kaydedilen resim ölçülen yayılımı gösterir
         c.save(); c.translate(0, 160); map2d.render(c, 1080, 1300); c.restore();
-        selA = a0; selB = b0;
+        selA = a0; selB = b0; points = pts0;
         map2d.cache = null;
         return b;
     }
