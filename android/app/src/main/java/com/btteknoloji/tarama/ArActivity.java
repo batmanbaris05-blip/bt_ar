@@ -626,21 +626,12 @@ public class ArActivity extends Activity implements SensorEventListener {
             float px, pz, fx, fz;
             synchronized (camP) { px = camP[0]; pz = camP[2]; fx = camF[0]; fz = camF[2]; }
             float dx = tx - px, dz = tz - pz, ahead = dx * fx + dz * fz, right = -dx * fz + dz * fx, dist = (float) Math.hypot(dx, dz);
-            String go;
             if (dist <= 0.12f) {
-                go = "TAM BURASI";
                 if (!arrived) { arrived = true; Beeper.tone(1500, 250); vib(150); say("Tam burası"); }
-            } else {
-                if (dist > 0.3f) arrived = false;
-                go = "";
-                if (Math.abs(ahead) >= 0.08f) go = far(Math.abs(ahead)) + (ahead > 0 ? " ileri" : " geri");
-                if (Math.abs(right) >= 0.08f) go += (go.isEmpty() ? "" : " · ") + far(Math.abs(right)) + (right > 0 ? " sağa" : " sola");
-                if (go.isEmpty()) go = "Çok yakın: " + far(dist);
-            }
+            } else if (dist > 0.3f) arrived = false;
+            // yol tarifi yazısı yok (ileri / sağa kaç metre gösterilmez); yalnız hedefin tam üstündeyken belirtilir
             p.setStyle(Paint.Style.FILL); p.setShadowLayer(5 * d, 0, 0, Color.BLACK);
-            p.setColor(dist <= 0.12f ? Ui.GREEN : Color.WHITE); p.setTextSize(24 * d); c.drawText(go, w / 2, h * 0.24f, p);
-            p.setColor(Ui.GOLD); p.setTextSize(14 * d);
-            c.drawText("Hedef " + (sel + 1) + "/" + list.size() + (list.get(sel)[3] >= 0 ? " · derinlik ≈ " + Math.round(list.get(sel)[9] * 100) + " cm" : "") + (list.get(sel)[8] > 0 ? " (yan iz olabilir)" : list.get(sel)[7] > 0 ? "" : " (kaba)") + (list.size() > 1 ? " · ekrana dokun: sıradaki" : ""), w / 2, h * 0.24f + 24 * d, p);
+            if (dist <= 0.12f) { p.setColor(Ui.GREEN); p.setTextSize(24 * d); c.drawText("TAM BURASI", w / 2, h * 0.24f, p); }
             // hedefin yanında canlı değer: artı şeklinde geçip en güçlü yeri bulmak için
             if (sel != seenSel || dist > 0.6f) { seenSel = sel; seenPeak = 0; }
             if (dist <= 0.5f && has && !Float.isNaN(base)) {
