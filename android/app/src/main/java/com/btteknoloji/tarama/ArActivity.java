@@ -529,7 +529,7 @@ public class ArActivity extends Activity implements SensorEventListener {
         if (now - lastTextUpd > 250) { lastTextUpd = now; setT(statusTxt, s); setT(lenTxt, r); setT(dbgTxt, dbg); }
         int total = ph < DRAWN ? wantLanes : nLanes;
         setT(pillHat, f("Hat %d / %d", Math.min(total, lane + 1), total) + (ph <= DRAWN ? "  ›" : ""));
-        hint.setVisibility(ph == CAMERA || !lineOk || (!camTrack && ph != RESULT) || (ph == RESULT && camTrack && panel.getVisibility() != View.VISIBLE) ? View.VISIBLE : View.GONE);
+        hint.setVisibility(ph == CAMERA || ph == DRAG || ph == DRAWN || !lineOk || (!camTrack && ph != RESULT) || (ph == RESULT && camTrack && panel.getVisibility() != View.VISIBLE) ? View.VISIBLE : View.GONE);
         hint.lost = !camTrack; hint.invalidate();
         retakeBtn.setVisibility(ph == DRAWN ? View.VISIBLE : View.INVISIBLE);
         mini.setVisibility(ph >= DRAWN ? View.VISIBLE : View.INVISIBLE);
@@ -664,9 +664,13 @@ public class ArActivity extends Activity implements SensorEventListener {
                 if (meter != null) {
                     float d = getResources().getDisplayMetrics().density;
                     p.setStyle(Paint.Style.FILL); p.setTextAlign(Paint.Align.CENTER); p.setTypeface(Ui.font(getContext(), true));
-                    p.setColor(Color.WHITE); p.setTextSize((phase == DRAG ? 40 : 24) * d); p.setShadowLayer(5 * d, 0, 0, Color.BLACK);
-                    c.drawText(meter, getWidth() / 2f, getHeight() * 0.27f, p);
-                    p.clearShadowLayer();
+                    // en üstte, düğmelerin üzerindeki boş şeritte; açık renkli zeminde de okunsun diye koyu kutuda
+                    int[] a = new int[2], b = new int[2]; pillHat.getLocationOnScreen(a); getLocationOnScreen(b);
+                    float gap = Math.max(34 * d, a[1] - b[1]), size = Math.min(28 * d, gap - 12 * d), cy = gap / 2;
+                    p.setTextSize(size);
+                    float half = p.measureText(meter) / 2 + 14 * d;
+                    p.setColor(0xD0061215); c.drawRoundRect(getWidth() / 2f - half, cy - size * 0.68f, getWidth() / 2f + half, cy + size * 0.68f, size, size, p);
+                    p.setColor(Color.WHITE); c.drawText(meter, getWidth() / 2f, cy + size * 0.36f, p);
                 }
                 if ((lost || !lineOk) && phase != RESULT) {      // çizgiler neden kayboldu belli olsun
                     float d = getResources().getDisplayMetrics().density;

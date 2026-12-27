@@ -23,25 +23,26 @@ public class SettingsSheet extends Dialog {
         requestWindowFeature(Window.FEATURE_NO_TITLE);
         ScrollView sv = new ScrollView(c);
         LinearLayout v = new LinearLayout(c); v.setOrientation(LinearLayout.VERTICAL);
-        v.setPadding(dp(20), dp(18), dp(20), dp(20));
+        v.setPadding(dp(18), dp(10), dp(18), dp(4));
+        LinearLayout root = new LinearLayout(c); root.setOrientation(LinearLayout.VERTICAL);
         GradientDrawable bg = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[]{0xFF0D2A2E, 0xFF030D10});
         bg.setCornerRadius(dp(26)); bg.setStroke(dp(1), 0x6600E5C8);
-        v.setBackground(bg);
+        root.setBackground(bg);
         sv.addView(v);
+        root.addView(sv, new LinearLayout.LayoutParams(-1, -2, 1f));   // sığmazsa yalnız bu kısım kayar
 
         LinearLayout head = new LinearLayout(c); head.setGravity(Gravity.CENTER_VERTICAL);
         ImageView lg = new ImageView(c); lg.setImageResource(R.drawable.bt_logo);
         GradientDrawable lb = new GradientDrawable(); lb.setShape(GradientDrawable.OVAL); lb.setColor(0xFF050810); lg.setBackground(lb);
         lg.setClipToOutline(true); lg.setOutlineProvider(ViewOutlineProvider.BACKGROUND);
-        head.addView(lg, new LinearLayout.LayoutParams(dp(58), dp(58)));
+        head.addView(lg, new LinearLayout.LayoutParams(dp(36), dp(36)));
         LinearLayout ht = new LinearLayout(c); ht.setOrientation(LinearLayout.VERTICAL); ht.setPadding(dp(12), 0, 0, 0);
-        ht.addView(Ui.text(c, "Tarama Ayarı", 24, Color.WHITE, true));
-        ht.addView(Ui.text(c, "Hatları, aralığı ve uzunluğu seçin", 14, 0xFFA3BFBC, false));
+        ht.addView(Ui.text(c, "Tarama Ayarı", 20, Color.WHITE, true));
         head.addView(ht);
         v.addView(head);
 
         prev = new Preview(c);
-        LinearLayout.LayoutParams pl = new LinearLayout.LayoutParams(-1, dp(150)); pl.setMargins(0, dp(14), 0, dp(6));
+        LinearLayout.LayoutParams pl = new LinearLayout.LayoutParams(-1, dp(104)); pl.setMargins(0, dp(8), 0, 0);
         v.addView(prev, pl);
 
         v.addView(stepper("HAT SAYISI", () -> n + " hat", () -> n = Math.max(2, n - 1), () -> n = Math.min(10, n + 1)));
@@ -49,18 +50,18 @@ public class SettingsSheet extends Dialog {
         v.addView(stepper("HAT UZUNLUĞU", () -> String.format(TR, "%.0f m", len), () -> len = Math.max(1, len - 1), () -> len = Math.min(30, len + 1)));
         v.addView(stepper("ADIM BOYU (yavaş yürüyüş)", () -> Math.round(step * 100) + " cm", () -> step = Math.max(0.3f, step - 0.05f), () -> step = Math.min(0.9f, step + 0.05f)));
 
-        LinearLayout tg = new LinearLayout(c); tg.setPadding(0, dp(10), 0, 0);
+        LinearLayout tg = new LinearLayout(c); tg.setPadding(0, dp(6), 0, 0);
         tg.addView(toggle("🔊 Sesli rehber", () -> guide, x -> guide = x), new LinearLayout.LayoutParams(0, -2, 1f));
         tg.addView(toggle("📳 Metal bip", () -> beep, x -> beep = x), new LinearLayout.LayoutParams(0, -2, 1f));
         v.addView(tg);
 
         TextView go = Ui.pillText(c, "BAŞLA", Ui.GOLD, 0xFF04181B, 0); go.setTextSize(20);
-        go.setPadding(0, dp(14), 0, dp(14));
-        LinearLayout.LayoutParams gl = new LinearLayout.LayoutParams(-1, -2); gl.topMargin = dp(18);
-        v.addView(go, gl);
+        go.setPadding(0, dp(12), 0, dp(12));
+        LinearLayout.LayoutParams gl = new LinearLayout.LayoutParams(-1, -2); gl.setMargins(dp(18), dp(8), dp(18), dp(14));
+        root.addView(go, gl);
         go.setOnClickListener(x -> { dismiss(); done.on(n, sp, len, step, guide, beep); });
 
-        setContentView(sv);
+        setContentView(root);
         Window w = getWindow();
         if (w != null) {
             w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
@@ -113,17 +114,17 @@ public class SettingsSheet extends Dialog {
     interface SetB { void set(boolean b); }
 
     View stepper(String label, Str val, Runnable minus, Runnable plus) {
-        LinearLayout r = new LinearLayout(c); r.setGravity(Gravity.CENTER_VERTICAL); r.setPadding(dp(14), dp(10), dp(10), dp(10));
+        LinearLayout r = new LinearLayout(c); r.setGravity(Gravity.CENTER_VERTICAL); r.setPadding(dp(14), dp(5), dp(10), dp(5));
         GradientDrawable g = new GradientDrawable(); g.setColor(0x22FFFFFF); g.setCornerRadius(dp(16)); r.setBackground(g);
         LinearLayout t = new LinearLayout(c); t.setOrientation(LinearLayout.VERTICAL);
         t.addView(Ui.text(c, label, 12, 0xFFA3BFBC, true));
-        TextView tv = Ui.text(c, val.get(), 26, Color.WHITE, true); t.addView(tv);
+        TextView tv = Ui.text(c, val.get(), 22, Color.WHITE, true); t.addView(tv);
         r.addView(t, new LinearLayout.LayoutParams(0, -2, 1f));
         TextView m = circle("−"), p = circle("+");
         r.addView(m); LinearLayout.LayoutParams pp = new LinearLayout.LayoutParams(dp(50), dp(50)); pp.leftMargin = dp(10); r.addView(p, pp);
         m.setOnClickListener(x -> { minus.run(); tv.setText(val.get()); if (prev != null) prev.invalidate(); });
         p.setOnClickListener(x -> { plus.run(); tv.setText(val.get()); if (prev != null) prev.invalidate(); });
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2); lp.topMargin = dp(8); r.setLayoutParams(lp);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2); lp.topMargin = dp(6); r.setLayoutParams(lp);
         return r;
     }
     TextView circle(String s) {
