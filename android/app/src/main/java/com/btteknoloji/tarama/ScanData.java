@@ -79,8 +79,14 @@ public class ScanData {
 
     public float maxAbs() { return Math.max(Math.abs(vmin), Math.abs(vmax)); }
     public float peak() { return grid[peakLane][peakRow]; }
-    /** Renk ölçeği için aralık: gürültü seviyesinin altına inmez. */
-    public float range(float gain) { return Math.max(maxAbs(), Math.max(3f, noise * 4)) / gain; }
+    /** Hassasiyet 1..10 (5 = normal). Yükseldikçe küçük değişimler de renklenir. */
+    public static volatile int sens = 5;
+    static float factor() { return (float) Math.pow(1.35, sens - 5); }
+    /** Normal ölçeği hassasiyete göre daraltır ya da genişletir; gürültünün çok altına inmez. */
+    public static float scale(float normal, float noise) { return Math.max(normal / factor(), Math.max(0.6f, noise * 1.5f)); }
+
+    /** Renk ölçeği için aralık */
+    public float range(float gain) { return scale(Math.max(maxAbs(), Math.max(3f, noise * 4)), noise) / gain; }
 
     /** cx: 0..nLanes-1 (soldan sağa sütun), ry: 0..rows-1 (başlangıçtan) */
     public float at(float cx, float ry) {

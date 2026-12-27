@@ -53,6 +53,7 @@ public class ArActivity extends Activity implements SensorEventListener {
     boolean guideOn = true, beepOn = false;
     // ---- görünümler
     GLSurfaceView gl; HintView hint; MiniMap mini; GroundRefView refView;
+    LinearLayout sensBar; TextView sensTxt;
     TextView pillHat, segL, segR, statusTxt, lenTxt, startLbl, heardTxt, retakeBtn, dbgTxt;
     Ui.RoundButton micBtn, btnRef, btnStart, btnNext;
     LinearLayout camBar, bottom; AnalysisPanel panel;
@@ -149,6 +150,16 @@ public class ArActivity extends Activity implements SensorEventListener {
         midRow.addView(mini, new FrameLayout.LayoutParams(dp(120), dp(150), Gravity.END | Gravity.BOTTOM));
         midRow.setPadding(dp(12), 0, dp(12), dp(10));
         lower.addView(midRow, new LinearLayout.LayoutParams(-1, -2));
+        sensBar = new LinearLayout(this); sensBar.setGravity(Gravity.CENTER);
+        TextView less = Ui.pillText(this, "  −  ", Ui.DARK, Color.WHITE, Ui.GOLD), more = Ui.pillText(this, "  +  ", Ui.DARK, Color.WHITE, Ui.GOLD);
+        sensTxt = Ui.pillText(this, "", Ui.DARK, Color.WHITE, 0);
+        less.setTextSize(20); more.setTextSize(20);
+        LinearLayout.LayoutParams sl = new LinearLayout.LayoutParams(-2, -2); sl.setMargins(dp(4), 0, dp(4), dp(8));
+        sensBar.addView(less, sl); sensBar.addView(sensTxt, sl); sensBar.addView(more, sl);
+        lower.addView(sensBar);
+        less.setOnClickListener(v -> setSens(ScanData.sens - 1));
+        more.setOnClickListener(v -> setSens(ScanData.sens + 1));
+        setSens(getPreferences(MODE_PRIVATE).getInt("hassas", 5));
         camBar = new LinearLayout(this); camBar.setGravity(Gravity.CENTER);
         TextView anaBtn = Ui.pillText(this, "Analiz", Ui.GOLD, 0xFF04181B, 0);
         TextView newBtn = Ui.pillText(this, "Yeni tarama", Ui.DARK, Ui.GOLD, Ui.GOLD);
@@ -367,7 +378,12 @@ public class ArActivity extends Activity implements SensorEventListener {
         panel.setData(data, null);          // ekran kamerada kalır; "Analiz" ile ayrıntı ve Kaydet açılır
         snapReq = true;
     }
-    void showPanel() { if (data != null && data.grid != null) panel.setVisibility(View.VISIBLE); }
+    void setSens(int v) {
+        ScanData.sens = Math.max(1, Math.min(10, v));
+        sensTxt.setText("Hassasiyet " + ScanData.sens);
+        getPreferences(MODE_PRIVATE).edit().putInt("hassas", ScanData.sens).apply();
+    }
+    void showPanel() { if (data != null && data.grid != null) { panel.redraw(); panel.setVisibility(View.VISIBLE); } }
     @Override public void onBackPressed() { if (panel.getVisibility() == View.VISIBLE) panel.setVisibility(View.GONE); else super.onBackPressed(); }
 
     // ---- kalibrasyon (zemin referansı)
@@ -454,6 +470,7 @@ public class ArActivity extends Activity implements SensorEventListener {
         mini.setVisibility(ph >= DRAWN ? View.VISIBLE : View.INVISIBLE);
         boolean panelOn = panel.getVisibility() == View.VISIBLE;
         camBar.setVisibility(ph == RESULT && !panelOn ? View.VISIBLE : View.GONE);
+        sensBar.setVisibility(ph >= DRAWN && !panelOn ? View.VISIBLE : View.GONE);
         bottom.setVisibility(ph == RESULT ? View.GONE : View.VISIBLE);
         btnStart.setFilled(ph == DRAWN || (ph == SCAN && (laneState == WAIT_CAL || laneState == GOTO)));
         btnStart.setIcon(ph == SCAN && laneState == WALK && !paused ? Ui.RoundButton.PAUSE : Ui.RoundButton.PLAY);
@@ -1056,7 +1073,7 @@ public class ArActivity extends Activity implements SensorEventListener {
         void drawLanes(float len) {
             int n = nLanes; float hw = 0.06f;
             float[][] bs = bSum; int[][] bc = bCnt; ScanData d = data;
-            float R = Math.max(3f, noise * 4);
+            float R = ScanData.scale(Math.max(3f, noise * 4), noise);
             for (int i = 0; i < n; i++) {
                 float u = laneU[i], w0 = laneW[i];
                 quadUV(u - hw - .014f, w0, u + hw + .014f, w0 + len, .002f, .08f, .08f, .08f, .75f);

@@ -153,6 +153,8 @@ public class AnalysisPanel extends FrameLayout {
         map2d.cache = null; map2d.zoom = 1; map2d.panX = map2d.panY = 0; map3d.zoom = 1;
         setTab(snap != null ? 0 : 1);
     }
+    /** Hassasiyet değişince renkler ve bulunanlar yeniden hesaplanır */
+    public void redraw() { if (d != null) { map2d.cache = null; setTab(tab); map2d.invalidate(); map3d.invalidate(); } }
     public void setSnapshot(Bitmap b) { snapshot = b; snapImg.setImageBitmap(b); setTab(0); }
 
     void setTab(int t) {
@@ -209,7 +211,7 @@ public class AnalysisPanel extends FrameLayout {
 
     /** En güçlü en fazla 4 ayrı anomali: {hat, satır, değer, en az, en çok} (derinlik bilinmiyorsa son ikisi -1) */
     java.util.List<float[]> anomalies() {
-        float min = Math.max(2.5f, d.noise * 4);
+        float min = ScanData.scale(Math.max(2.5f, d.noise * 4), d.noise);
         java.util.List<float[]> all = new java.util.ArrayList<>(), out = new java.util.ArrayList<>();
         for (int l = 0; l < d.nLanes; l++) {
             if (!d.hasLane(l)) continue;
