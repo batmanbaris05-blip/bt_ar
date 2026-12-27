@@ -72,6 +72,7 @@ public class ArActivity extends Activity implements SensorEventListener {
     // ---- durum
     volatile int phase = CAMERA; volatile int lane = 0, laneState = WAIT_CAL; volatile boolean paused; boolean calibrated;
     // çizgiden önce zemini tanıma: telefon alana doğru tutulur, halka dolunca "HAZIR"
+    volatile boolean armed, sheetOpen;           // kullanıcı BAŞLA demeden zemin tanıma başlamaz
     volatile boolean ready; volatile float warm; long warmT, warmStart, readyAt;
     static final float WARM_MS = 6000;
     volatile boolean camTrack; volatile String dbg = "", camInfo = "";
@@ -202,7 +203,7 @@ public class ArActivity extends Activity implements SensorEventListener {
 
         panel = new AnalysisPanel(this, new AnalysisPanel.Listener() {
             public void onBack() { panel.setVisibility(View.GONE); }
-            public void onNew() { panel.setVisibility(View.GONE); newScan(); }
+            public void onNew() { panel.setVisibility(View.GONE); newScan(); settings(); }
             public void onShowCamera() { panel.setVisibility(View.GONE); }
             public void onSave() { save(); }
         });
@@ -220,7 +221,7 @@ public class ArActivity extends Activity implements SensorEventListener {
         btnStart.setOnClickListener(v -> onStartBtn());
         btnNext.setOnClickListener(v -> { if (phase == SCAN && laneState == WALK) endLane("düğme"); else toast("Yürürken kullanılır"); });
         anaBtn.setOnClickListener(v -> showPanel());
-        newBtn.setOnClickListener(v -> newScan());
+        newBtn.setOnClickListener(v -> { newScan(); settings(); });
 
         voice = new VoiceCommands(this, new VoiceCommands.Listener() {
             public void onHeard(String t) { onVoice(t); }
@@ -238,10 +239,12 @@ public class ArActivity extends Activity implements SensorEventListener {
 
     void settings() {
         SettingsSheet sheet = new SettingsSheet(this, wantLanes, spacing, laneLen, stepLen, guideOn, beepOn, (n, sp, len, stp, g, bp) -> {
+            if (!armed) { resetWarm(); armed = true; }
             wantLanes = Math.max(1, Math.min(MAX_LANES, n)); spacing = sp; laneLen = len; stepLen = stp; guideOn = g; beepOn = bp;
             getPreferences(MODE_PRIVATE).edit().putBoolean("rehber", g).apply();
         });
-        sheet.setOnDismissListener(x -> setSens(ScanData.sens));
+        sheet.setOnDismissListener(x -> { sheetOpen = false; setSens(ScanData.sens); });
+        sheetOpen = true;
         sheet.show();
     }
     void setSide(int s) {
@@ -253,7 +256,7 @@ public class ArActivity extends Activity implements SensorEventListener {
     }
     void resetWarm() { ready = false; warm = 0; warmT = 0; warmStart = 0; }
     void retake() { if (phase >= SCAN) return; phase = CAMERA; }
-    void newScan() { refCollecting = false; checking = false; if (refView != null) refView.setVisibility(View.GONE); refPos = null; scanH = Float.NaN; reader.release(); calibrated = false; base = Float.NaN; resetWarm(); data = null; bSum = null; bCnt = null; lane = 0; laneState = WAIT_CAL; paused = false; phase = CAMERA; }
+    void newScan() { armed = false; refCollecting = false; checking = false; if (refView != null) refView.setVisibility(View.GONE); refPos = null; scanH = Float.NaN; reader.release(); calibrated = false; base = Float.NaN; resetWarm(); data = null; bSum = null; bCnt = null; lane = 0; laneState = WAIT_CAL; paused = false; phase = CAMERA; }
 
     // =================================================================== ARCore ayar modları (takip yüzdesini canlı karşılaştırmak için)
     static final String[] MODES = {"varsayılan", "odak otomatik", "derinlik kapalı", "görüntü sabitleme (EIS)", "odak otomatik + derinlik kapalı", "sade (ARCore varsayılanı)"};
@@ -321,7 +324,9 @@ public class ArActivity extends Activity implements SensorEventListener {
     // =================================================================== tarama
     void onStartBtn() {
         switch (phase) {
-            case CAMERA: case DRAG: toast("Yere basıp parmağınızı ileri sürükleyin"); break;
+            case CAMERA: case DRAG:
+                if (!armed) { arm(); break; }
+                toast("Yere basıp parmağınızı ileri sürükleyin"); break;
             case DRAWN: startScan(); break;
             case SCAN:
                 if (laneState == WALK) paused = !paused;
@@ -331,6 +336,7 @@ public class ArActivity extends Activity implements SensorEventListener {
             case RESULT: showPanel(); break;
         }
     }
+    void arm() { if (armed) return; resetWarm(); armed = true; Beeper.tone(1200, 120); }
     void startScan() {
         data = new ScanData(nLanes, spacing, laneLen, side);
         int bins = (int) Math.ceil(laneLen / 0.1f) + 1;
@@ -526,7 +532,7 @@ public class ArActivity extends Activity implements SensorEventListener {
         camBar.setVisibility(ph == RESULT && !panelOn ? View.VISIBLE : View.GONE);
         sensBar.setVisibility(ph >= DRAWN && !panelOn ? View.VISIBLE : View.GONE);
         bottom.setVisibility(ph == RESULT ? View.GONE : View.VISIBLE);
-        btnStart.setFilled(ph == DRAWN || (ph == SCAN && (laneState == WAIT_CAL || laneState == GOTO)));
+        btnStart.setFilled((ph == CAMERA && !armed) || ph == DRAWN || (ph == SCAN && (laneState == WAIT_CAL || laneState == GOTO)));
         btnStart.setIcon(ph == SCAN && laneState == WALK && !paused ? Ui.RoundButton.PAUSE : Ui.RoundButton.PLAY);
         setT(startLbl, ph == SCAN && laneState == WALK ? (paused ? "Devam" : "Duraklat") : "Başlat");
         btnRef.setFilled(refCollecting);
@@ -601,6 +607,14 @@ public class ArActivity extends Activity implements SensorEventListener {
                     c.drawText(lost ? "Takip koptu: zemine doğru tutun" : "Çizgi aranıyor: başlangıç noktasına bakın", getWidth() / 2f, getHeight() * 0.42f, p);
                     p.clearShadowLayer();
                 }
+                return;
+            }
+            if (!armed) {                                   // zemin tanıma için BAŞLA bekleniyor
+                float d = getResources().getDisplayMetrics().density;
+                p.setStyle(Paint.Style.FILL); p.setTextAlign(Paint.Align.CENTER); p.setTypeface(Ui.font(getContext(), true));
+                p.setColor(Color.WHITE); p.setTextSize(18 * d); p.setShadowLayer(4 * d, 0, 0, Color.BLACK);
+                c.drawText("Hazır olunca ▶ Başlat'a basın", getWidth() / 2f, getHeight() * 0.42f, p);
+                p.clearShadowLayer();
                 return;
             }
             long since = SystemClock.elapsedRealtime() - readyAt;
@@ -703,6 +717,8 @@ public class ArActivity extends Activity implements SensorEventListener {
             c = "Yeniden"; retake();
         } else if (word(t, "kalibr", "referans", "sıfırla", "sifirla", "toprak")) {
             c = "Kalibrasyon"; calibrateCmd();
+        } else if (word(t, "başla", "basla", "start") && phase == CAMERA && !armed) {
+            c = "Başla"; arm();
         } else if (word(t, "başla", "basla", "start") && phase == SCAN && laneState == GOTO) {
             c = "Başla"; startWalk();
         } else if (word(t, "bitti", "sonraki", "geç", "gec", "atla")) {
@@ -936,7 +952,8 @@ public class ArActivity extends Activity implements SensorEventListener {
             android.opengl.Matrix.multiplyMM(vp, 0, proj, 0, view, 0);
             android.opengl.Matrix.invertM(inv, 0, vp, 0);
 
-            if (!ready && phase == CAMERA) warmUp(fr, now);
+            if (armed && !sheetOpen && !ready && phase == CAMERA) warmUp(fr, now);
+            else warmT = 0;
             float[] tc; while ((tc = touches.poll()) != null) onTouch(fr, (int) tc[0], tc[1], tc[2]);
 
             bn = 0;
@@ -978,7 +995,7 @@ public class ArActivity extends Activity implements SensorEventListener {
         Anchor anchor; Pose anchor0; final float[] Dl = new float[3]; final float[] P1l = new float[3];   // P1l: bitiş ucu, çapaya göre
         void onTouch(Frame fr, int a, float x, float y) {
             if (a == 1 && phase == CAMERA) {
-                if (!ready) { ui.post(() -> toast("Önce \"HAZIR\" yazmasını bekleyin")); return; }
+                if (!ready) { ui.post(() -> toast(armed ? "Önce \"HAZIR\" yazmasını bekleyin" : "Önce ▶ Başlat'a basın")); return; }
                 if (lookDown > -0.35f) { ui.post(() -> toast("Telefonu yere doğru eğin (ekranda zemin görünsün), sonra basın")); return; }
                 HitResult h = floorHit(fr, x, y);
                 if (h == null) { ui.post(() -> toast("Zemin bulunamadı: telefonu yerinde döndürmeyin, 1-2 adım yana ve ileri yürüyerek yavaşça gezdirin")); return; }
