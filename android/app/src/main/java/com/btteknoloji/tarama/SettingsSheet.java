@@ -45,7 +45,7 @@ public class SettingsSheet extends Dialog {
         v.addView(prev, pl);
 
         v.addView(stepper("HAT SAYISI", () -> n + " hat", () -> n = Math.max(2, n - 1), () -> n = Math.min(10, n + 1)));
-        v.addView(stepper("HAT ARALIĞI", () -> Math.round(sp * 100) + " cm", () -> sp = Math.max(0.25f, sp - 0.25f), () -> sp = Math.min(1f, sp + 0.25f)));
+        v.addView(stepper("HAT ARALIĞI", () -> Math.round(sp * 100) + " cm", () -> sp = Math.max(0.2f, sp - 0.1f), () -> sp = Math.min(1f, sp + 0.1f)));
         v.addView(stepper("HAT UZUNLUĞU", () -> String.format(TR, "%.0f m", len), () -> len = Math.max(1, len - 1), () -> len = Math.min(30, len + 1)));
         v.addView(stepper("ADIM BOYU (yavaş yürüyüş)", () -> Math.round(step * 100) + " cm", () -> step = Math.max(0.3f, step - 0.05f), () -> step = Math.min(0.9f, step + 0.05f)));
 

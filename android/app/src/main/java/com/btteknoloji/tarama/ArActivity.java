@@ -49,7 +49,7 @@ public class ArActivity extends Activity implements SensorEventListener {
    
     static final int MAX_LANES = 20;
     final float[] laneU = new float[MAX_LANES], laneW = new float[MAX_LANES];   // her hattın yana ve ileri başlangıcı (m)
-    volatile float spacing = 0.5f, laneLen = 3f; float stepLen = 0.55f;
+    volatile float spacing = 0.3f, laneLen = 3f; float stepLen = 0.55f;
     boolean guideOn = true, beepOn = false;
     // ---- görünümler
     GLSurfaceView gl; HintView hint; MiniMap mini; GroundRefView refView;
@@ -639,7 +639,7 @@ public class ArActivity extends Activity implements SensorEventListener {
             p.setStyle(Paint.Style.FILL); p.setShadowLayer(5 * d, 0, 0, Color.BLACK);
             p.setColor(dist <= 0.12f ? Ui.GREEN : Color.WHITE); p.setTextSize(24 * d); c.drawText(go, w / 2, h * 0.24f, p);
             p.setColor(Ui.GOLD); p.setTextSize(14 * d);
-            c.drawText("Hedef " + (sel + 1) + "/" + list.size() + (list.get(sel)[8] > 0 ? " (yan iz olabilir)" : list.get(sel)[7] > 0 ? "" : " (kaba)") + (list.size() > 1 ? " · ekrana dokun: sıradaki" : ""), w / 2, h * 0.24f + 24 * d, p);
+            c.drawText("Hedef " + (sel + 1) + "/" + list.size() + (list.get(sel)[3] >= 0 ? " · derinlik ≈ " + Math.round(list.get(sel)[9] * 100) + " cm" : "") + (list.get(sel)[8] > 0 ? " (yan iz olabilir)" : list.get(sel)[7] > 0 ? "" : " (kaba)") + (list.size() > 1 ? " · ekrana dokun: sıradaki" : ""), w / 2, h * 0.24f + 24 * d, p);
             // hedefin yanında canlı değer: artı şeklinde geçip en güçlü yeri bulmak için
             if (sel != seenSel || dist > 0.6f) { seenSel = sel; seenPeak = 0; }
             if (dist <= 0.5f && has && !Float.isNaN(base)) {

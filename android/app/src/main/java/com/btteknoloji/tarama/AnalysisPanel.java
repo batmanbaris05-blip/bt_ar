@@ -17,7 +17,9 @@ public class AnalysisPanel extends FrameLayout {
     ScanData d; Bitmap snapshot;
     float gain = 1f, h3d = .2f, shape = 0f;
     // seçili bölüm (ses kırpma gibi): hat boyunun 0..1 arası; selH yalnız bu bölümün 3D şeklini değiştirir
-    float selA = 0f, selB = 1f, selH = 0f;
+    float selA = 0f, selB = 1f, selH = 0f, selD = -1f;   // selD: seçili bölümün kendi derinliği (-1 = genelle aynı)
+    boolean hasSel() { return selA > 0.001f || selB < 0.999f; }
+    float depthGain(float along) { return selD >= 0 && hasSel() && along >= selA && along <= selB ? selD : h3d; }
     LinearLayout rowA, rowB, rowH; SeekBar barA, barB, barH; TextView vA, vB, vH; int tab = 1, selLane = 0;
 
     TextView info, peakTxt, shapeTxt, laneSel, measured;
@@ -82,7 +84,7 @@ public class AnalysisPanel extends FrameLayout {
 
         // kaydırıcılar
         v3d = Ui.text(c, "", 16, Color.WHITE, true); vGain = Ui.text(c, "", 16, Color.WHITE, true); vShape = Ui.text(c, "", 16, Color.WHITE, true);
-        row3d = slider("Derinlik (2D ve 3D)", 100, 20, v3d, p -> { h3d = p / 100f; refresh(); });
+        row3d = slider("Derinlik (2D ve 3D)", 100, 20, v3d, p -> { if (hasSel()) selD = p / 100f; else { h3d = p / 100f; selD = -1; } refresh(); });
         v.addView(row3d);
         vA = Ui.text(c, "", 16, Color.WHITE, true); vB = Ui.text(c, "", 16, Color.WHITE, true); vH = Ui.text(c, "", 16, Color.WHITE, true);
         rowA = slider("Seçim başı", 100, 0, vA, p -> { selA = p / 100f; if (selA > selB - .02f) selA = Math.max(0, selB - .02f); refresh(); });
@@ -91,7 +93,7 @@ public class AnalysisPanel extends FrameLayout {
         barA = (SeekBar) rowA.getChildAt(1); barB = (SeekBar) rowB.getChildAt(1); barH = (SeekBar) rowH.getChildAt(1);
         v.addView(rowA); v.addView(rowB); v.addView(rowH);
         v.addView(slider("Sinyal", 40, 0, vGain, p -> { gain = 1 + p / 10f; refresh(); }));
-        rowShape = slider("Şekil", 100, 0, vShape, p -> { shape = p / 100f; refresh(); });
+        rowShape = slider("Güçlü yeri ayır", 100, 0, vShape, p -> { shape = p / 100f; refresh(); });
         v.addView(rowShape);
         peakTxt = Ui.text(c, "", 15, Color.WHITE, true); peakTxt.setGravity(Gravity.END);
         shapeTxt = Ui.text(c, "", 14, 0xFFCCCCCC, false); shapeTxt.setGravity(Gravity.END);
@@ -149,7 +151,7 @@ public class AnalysisPanel extends FrameLayout {
 
     public void setData(ScanData data, Bitmap snap) {
         d = data; snapshot = snap; selLane = d.peakLane; gain = 1f; shape = 0f; h3d = ScanData.depth / 10f; ((SeekBar) row3d.getChildAt(1)).setProgress(ScanData.depth * 10);
-        barA.setProgress(0); barB.setProgress(100); barH.setProgress(50); selA = 0; selB = 1; selH = 0;
+        barA.setProgress(0); barB.setProgress(100); barH.setProgress(50); selA = 0; selB = 1; selH = 0; selD = -1;
         map2d.cache = null; map2d.zoom = 1; map2d.panX = map2d.panY = 0; map3d.zoom = 1;
         setTab(snap != null ? 0 : 1);
     }
@@ -177,8 +179,10 @@ public class AnalysisPanel extends FrameLayout {
     void refresh() {
         if (d == null) return;
         vA.setText(f("%.2f m", selA * d.length)); vB.setText(f("%.2f m", selB * d.length));
+        ((SeekBar) row3d.getChildAt(1)).setProgress(Math.round((hasSel() && selD >= 0 ? selD : h3d) * 100));
         vH.setText(selH == 0 ? "Düz" : f("%+d%%", Math.round(selH * 100)));
-        v3d.setText(f("%d%%", Math.round(h3d * 100)));
+        v3d.setText(f("%d%%", Math.round((hasSel() && selD >= 0 ? selD : h3d) * 100)));
+        ((TextView) row3d.getChildAt(0)).setText(hasSel() ? "Derinlik (yalnız seçim)" : "Derinlik (2D ve 3D)");
         vGain.setText(f("%.1f×", gain).replace(",0×", "×"));
         vShape.setText(shape <= 0 ? "Kapalı" : f("%d%%", Math.round(shape * 100)));
         info.setText(f("%.2f × %.2f m · %d ölçüm", d.length, d.width(), d.count));
@@ -189,7 +193,7 @@ public class AnalysisPanel extends FrameLayout {
         map2d.cache = null; map2d.invalidate(); map3d.invalidate(); profile.invalidate();
         map2d.computeShape();
         shapeTxt.setText(shape <= 0 ? "" : (map2d.shapeArea < 0.0001f ? "Şekil boş" :
-                f("Şekil alanı ≈ %.2f m²", map2d.shapeArea) + (map2d.edge ? "\nŞekil ölçüm kenarına ulaşıyor" : "")));
+                f("Güçlü sinyal yeri: en ≈ %d cm, boy ≈ %d cm", Math.round(map2d.shapeW * 100), Math.round(map2d.shapeL * 100)) + (map2d.edge ? "\nŞekil ölçüm kenarına ulaşıyor" : "")));
     }
 
     boolean inShape(float v) {
@@ -231,7 +235,7 @@ public class AnalysisPanel extends FrameLayout {
         java.util.List<float[]> use = new java.util.ArrayList<>();
         for (int i = 0; i < near.size(); i += skip) use.add(near.get(i));
         DipoleFit.Result r = lanes >= 2 ? DipoleFit.fit(use, h, x0, y0) : null;
-        float[] out = r == null ? null : new float[]{(float) r.min, (float) r.max, (float) r.x, (float) r.y};
+        float[] out = r == null ? null : new float[]{(float) r.min, (float) r.max, (float) r.x, (float) r.y, (float) r.depth};
         fitCache.put(key, out);
         return out;
     }
@@ -246,17 +250,17 @@ public class AnalysisPanel extends FrameLayout {
             float[] g = d.grid[l];
             for (int r = 1; r < g.length - 1; r++) {
                 float v = g[r], a = Math.abs(v), sg = Math.signum(v);
-                if (a >= min && a >= g[r - 1] * sg && a > g[r + 1] * sg) all.add(new float[]{l, r, v, -1, -1, 0, 0, 0, 0}); // sağa, ileri (m), yer uydurmadan mı, yan iz mi
+                if (a >= min && a >= g[r - 1] * sg && a > g[r + 1] * sg) all.add(new float[]{l, r, v, -1, -1, 0, 0, 0, 0, -1}); // sağa, ileri (m), yer uydurmadan mı, yan iz mi
             }
         }
         java.util.Collections.sort(all, (a, b) -> Float.compare(Math.abs(b[2]), Math.abs(a[2])));
         for (float[] q : all) {
             boolean same = false;          // aynı cismin komşu hattaki ya da yakındaki tepesi
-            for (float[] o : out) if (o[2] * q[2] > 0 && Math.abs(o[0] - q[0]) <= 1 && Math.abs(o[1] - q[1]) * ScanData.BIN < 0.6f) same = true;
+            for (float[] o : out) if (o[2] * q[2] > 0 && Math.abs(o[0] - q[0]) * d.spacing <= 0.55f && Math.abs(o[1] - q[1]) * ScanData.BIN < 0.6f) same = true;
             if (same) continue;
             float[] z = dipoleDepth((int) q[0], (int) q[1]);      // önce bütün noktalara uydurma
             if (z == null) z = depthAt((int) q[0], (int) q[1]);  // olmazsa genişlikten
-            if (z != null) { q[3] = z[0]; q[4] = z[1]; }
+            if (z != null) { q[3] = z[0]; q[4] = z[1]; q[9] = z.length > 4 ? z[4] : (z[0] + z[1]) / 2; }
             float[] at = z != null && z.length > 2 ? new float[]{z[2], z[3]} : d.peakPos((int) q[0], (int) q[1]);
             q[5] = at[0]; q[6] = at[1]; q[7] = z != null && z.length > 2 ? 1 : 0;
             // güçlü bir cismin yanındaki zayıf ters işaretli tepe çoğunlukla aynı cismin öbür kutbudur
@@ -277,7 +281,7 @@ public class AnalysisPanel extends FrameLayout {
 
     // ===================================================== 2D
     class Map2DView extends View {
-        Bitmap cache; float shapeArea; boolean edge;
+        Bitmap cache; float shapeArea, shapeW, shapeL; boolean edge;
         final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG), bp = new Paint(Paint.FILTER_BITMAP_FLAG);
         float zoom = 1f, panX, panY, lx, ly;
         final ScaleGestureDetector pinch; final GestureDetector taps;
@@ -308,20 +312,22 @@ public class AnalysisPanel extends FrameLayout {
             shapeArea = 0; edge = false;
             if (d == null || shape <= 0) return;
             int bw = d.nLanes * 8, bh = Math.min(d.rows, 300);
-            int in = 0;
+            int in = 0, x1 = bw, x2 = -1, y1 = bh, y2 = -1;
             for (int y = 0; y < bh; y++) for (int x = 0; x < bw; x++) {
                 float v = d.at((x + .5f) / bw * d.nLanes - .5f, (y + .5f) / bh * (d.rows - 1));
-                if (inShape(v)) { in++; if (x == 0 || y == 0 || x == bw - 1 || y == bh - 1) edge = true; }
+                if (inShape(v)) { in++; x1 = Math.min(x1, x); x2 = Math.max(x2, x); y1 = Math.min(y1, y); y2 = Math.max(y2, y); if (x == 0 || y == 0 || x == bw - 1 || y == bh - 1) edge = true; }
             }
             shapeArea = in * (d.width() / bw) * (d.length / bh);
+            shapeW = in == 0 ? 0 : (x2 - x1 + 1) * (d.width() / bw); shapeL = in == 0 ? 0 : (y2 - y1 + 1) * (d.length / bh);
         }
 
         /** 2D kabartma: artı yerler tümsek, eksi yerler çukur gibi gölgelenir (ışık sol üstten) */
         int relief(int col, int x, int y, int bw, int bh, float v, float R) {
-            if (h3d <= 0) return col;
+            float g = depthGain(1 - (y + .5f) / bh);
+            if (g <= 0) return col;
             float k = 10f;                                                   // eğim için örnek aralığı (piksel)
             float lit = val(x + k, y + k, bw, bh) - val(x - k, y - k, bw, bh);   // sol üste bakan yüz aydınlık
-            float f = 1 + h3d * (1.6f * Math.max(-1, Math.min(1, lit / R)) + 0.35f * Math.max(-1, Math.min(1, v / R)));
+            float f = 1 + g * (1.6f * Math.max(-1, Math.min(1, lit / R)) + 0.35f * Math.max(-1, Math.min(1, v / R)));
             f = Math.max(0.3f, Math.min(1.7f, f));
             return f < 1 ? ScanData.mix(0xFF000000, col, f) : ScanData.mix(col, 0xFFFFFFFF, Math.min(0.6f, f - 1));
         }
@@ -338,9 +344,9 @@ public class AnalysisPanel extends FrameLayout {
                 px[y * bw + x] = relief(vivid(ScanData.color(v, R)), x, y, bw, bh, v, R); m[y * bw + x] = inShape(v);
             }
             if (shape > 0) for (int y = 0; y < bh; y++) for (int x = 0; x < bw; x++) {
-                int i = y * bw + x; if (!m[i]) continue;
+                int i = y * bw + x; if (!m[i]) { px[i] = ScanData.mix(0xFF000000, px[i], .35f); continue; }
                 boolean border = x == 0 || y == 0 || x == bw - 1 || y == bh - 1 || !m[i - 1] || !m[i + 1] || !m[i - bw] || !m[i + bw];
-                px[i] = border ? Color.WHITE : ScanData.mix(px[i], Color.WHITE, .25f);
+                if (border) px[i] = Color.WHITE;
             }
             return Bitmap.createBitmap(px, bw, bh, Bitmap.Config.ARGB_8888);
         }
@@ -431,7 +437,7 @@ public class AnalysisPanel extends FrameLayout {
                 float val = d.at((i + .5f) / C * d.nLanes - .5f, j / (float) (Rr - 1) * (d.rows - 1));
                 v[i][j] = val;
                 float x = (i + .5f) / C * W - W / 2, y = j / (float) (Rr - 1) * L - L / 2;
-                float z = flat ? 0 : Math.max(-1.5f, Math.min(1.5f, val / R)) * h3d * M * 0.35f;
+                float z = flat ? 0 : Math.max(-1.5f, Math.min(1.5f, val / R)) * depthGain(j / (float) (Rr - 1)) * M * 0.35f;
                 float cyy = ug ? getHeight() * 0.36f : cy;
                 float along = j / (float) (Rr - 1);
                 if (!flat && selH != 0 && along >= selA && along <= selB)    // sinyal gücüne göre yükselt / derinleştir
@@ -475,7 +481,7 @@ public class AnalysisPanel extends FrameLayout {
                 int i = q / (Rr - 1), j = q % (Rr - 1);
                 float val = (v[i][j] + v[i + 1][j] + v[i][j + 1] + v[i + 1][j + 1]) / 4;
                 int col = vivid(ScanData.color(val, R));
-                if (inShape(val)) col = ScanData.mix(col, Color.WHITE, .35f);
+                if (shape > 0 && !inShape(val)) col = ScanData.mix(0xFF000000, col, .35f);
                 path.reset();
                 path.moveTo(X[i][j], Y[i][j]); path.lineTo(X[i + 1][j], Y[i + 1][j]); path.lineTo(X[i + 1][j + 1], Y[i + 1][j + 1]); path.lineTo(X[i][j + 1], Y[i][j + 1]); path.close();
                 p.setStyle(Paint.Style.FILL); p.setColor(col); if (ug) p.setAlpha(150); c.drawPath(path, p);
@@ -497,7 +503,7 @@ public class AnalysisPanel extends FrameLayout {
                     float y = q[1] / (d.rows - 1) * L - L / 2;
                     boolean known = q[3] >= 0;
                     float[] s0 = proj(x, y, 0, sc), a = proj(x, y, -Math.max(0, q[3]) * zs, sc),
-                            b = proj(x, y, -Math.max(0, q[4]) * zs, sc), m = proj(x, y, known ? -(q[3] + q[4]) / 2 * zs : 0, sc);
+                            b = proj(x, y, -Math.max(0, q[4]) * zs, sc), m = proj(x, y, known ? -q[9] * zs : 0, sc);
                     int col = vivid(ScanData.color(q[2], R));
                     lp.setStyle(Paint.Style.STROKE); lp.setStrokeWidth(dp(1)); lp.setColor(Color.WHITE); c.drawLine(s0[0], s0[1], a[0], a[1], lp);
                     if (known) { lp.setStrokeWidth(dp(5)); lp.setColor(col); c.drawLine(a[0], a[1], b[0], b[1], lp); }
@@ -506,7 +512,7 @@ public class AnalysisPanel extends FrameLayout {
                     lp.setStyle(Paint.Style.FILL); lp.setTextSize(dp(12)); lp.setTextAlign(Paint.Align.CENTER);
                     lp.setShadowLayer(dp(3), 0, 0, Color.BLACK);
                     String kind = f("%s %+.1f µT", q[2] > 0 ? "Artı" : "Eksi", q[2]);
-                    c.drawText(known ? f("%s · %d–%d cm", kind, Math.round(q[3] * 100), Math.round(q[4] * 100)) : kind + " · derinlik ?", m[0], m[1] + dp(25), lp);
+                    c.drawText(known ? f("%s · ≈ %d cm", kind, Math.round(q[9] * 100)) : kind + " · derinlik ?", m[0], m[1] + dp(25), lp);
                     lp.setColor(Color.BLACK); c.drawText(String.valueOf(no), m[0], m[1] + dp(4), lp);
                     lp.clearShadowLayer();
                 }
@@ -516,7 +522,7 @@ public class AnalysisPanel extends FrameLayout {
                 lp.setShadowLayer(dp(3), 0, 0, Color.BLACK); lp.setColor(Color.WHITE);
                 for (int i2 = 0; i2 < found.size(); i2++) {
                     float[] q = found.get(i2);
-                    c.drawText((i2 + 1) + ")  " + ScanData.where(q[5], q[6]) + (q[8] > 0 ? "  (yan iz olabilir)" : q[7] > 0 ? "" : "  (kaba)"), dp(10), ly + i2 * dp(18), lp);
+                    c.drawText((i2 + 1) + ")  " + ScanData.where(q[5], q[6]) + (q[3] >= 0 ? f(" · derinlik ≈ %d cm", Math.round(q[9] * 100)) : "") + (q[8] > 0 ? "  (yan iz olabilir)" : q[7] > 0 ? "" : "  (kaba)"), dp(10), ly + i2 * dp(18), lp);
                 }
                 lp.clearShadowLayer(); lp.setTextAlign(Paint.Align.CENTER);
             }
