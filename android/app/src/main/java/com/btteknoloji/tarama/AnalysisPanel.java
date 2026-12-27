@@ -191,7 +191,7 @@ public class AnalysisPanel extends FrameLayout {
         selLabel();
         v3d.setText(f("%d%%", Math.round((tab == 2 ? h3d : h2d) * 100)));
         ((SeekBar) row3d.getChildAt(1)).setProgress(Math.round((tab == 2 ? h3d : h2d) * 100));
-        ((TextView) row3d.getChildAt(0)).setText(tab == 2 ? "3D yüksekliği" : "Kabartma");
+        ((TextView) row3d.getChildAt(0)).setText(tab == 2 ? "3D yüksekliği" : "Çukur derinliği");
         range.invalidate();
         vGain.setText(f("%.1f×", gain).replace(",0×", "×"));
         vShape.setText(shape <= 0 ? "Kapalı" : f("%d%%", Math.round(shape * 100)));
@@ -382,35 +382,77 @@ public class AnalysisPanel extends FrameLayout {
             shapeW = in == 0 ? 0 : (x2 - x1 + 1) * (d.width() / bw); shapeL = in == 0 ? 0 : (y2 - y1 + 1) * (d.length / bh);
         }
 
-        /** 2D kabartma: artı yerler tümsek, eksi yerler çukur gibi gölgelenir (ışık sol üstten) */
-        int relief(int col, int x, int y, int bw, int bh, float v, float R) {
-            float g = h2d;
-            if (g <= 0 || (hasSel() && !inSel((x + .5f) / bw, 1 - (y + .5f) / bh))) return col;
-            float k = 10f;                                                   // eğim için örnek aralığı (piksel)
-            float lit = val(x + k, y + k, bw, bh) - val(x - k, y - k, bw, bh);   // sol üste bakan yüz aydınlık
-            float f = 1 + g * (1.6f * Math.max(-1, Math.min(1, lit / R)) + 0.35f * Math.max(-1, Math.min(1, v / R)));
-            f = Math.max(0.3f, Math.min(1.7f, f));
-            return f < 1 ? ScanData.mix(0xFF000000, col, f) : ScanData.mix(col, 0xFFFFFFFF, Math.min(0.6f, f - 1));
+        /** 2D'de çukur: harita yerinde kalır; eksi (mavi) yer aşağı çöker, artı yer kalkar. Seçim varsa yalnız orada. */
+        float dent(float u, float along, float top) {
+            if (hasSel() && !inSel(u, along)) return 0;
+            float t = Math.max(-1, Math.min(1, d.atSoft(u * d.nLanes - .5f, along * (d.rows - 1)) / top * gain));
+            return Math.signum(t) * Math.max(0, Math.abs(t) - .12f) / .88f;
         }
-        float val(float x, float y, int bw, int bh) {
-            return d.atSoft((x + .5f) / bw * d.nLanes - .5f, (1 - (y + .5f) / bh) * (d.rows - 1));
+        Bitmap sink(Bitmap flat, int[] px, int bw, int bh, float top) {
+            Bitmap out = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888);
+            Canvas c = new Canvas(out);
+            c.drawBitmap(flat, 0, 0, null); c.drawColor(0xA0000000);   // yalnız çöken yerin arkasında görünür: çukurun duvarı
+            int nx = 48, ny = 150;
+            float amp = h2d * (1 + shape) * bw * .3f;
+            float[][] z = new float[nx + 1][ny + 1];
+            for (int i = 0; i <= nx; i++) for (int j = 0; j <= ny; j++) z[i][j] = dent(i / (float) nx, 1 - j / (float) ny, top);
+            Paint q = new Paint(); Path path = new Path();
+            for (int j = 0; j < ny; j++) for (int i = 0; i < nx; i++) {      // üstten alta: yakındaki uzaktakini örter
+                float x0 = bw * i / (float) nx, x1 = bw * (i + 1) / (float) nx, y0 = bh * j / (float) ny, y1 = bh * (j + 1) / (float) ny;
+                int col = px[Math.min(bh - 1, (int) ((y0 + y1) / 2)) * bw + Math.min(bw - 1, (int) ((x0 + x1) / 2))];
+                // ışık sol üstten: çukurun duvarları gölgeli / aydınlık; dibe indikçe koyulaşır
+                float lit = Math.max(-1, Math.min(1, ((z[i + 1][j] - z[i][j]) * 1.6f + (z[i][j + 1] - z[i][j]) * 4f) * 3 * h2d));
+                col = lit < 0 ? ScanData.mix(col, 0xFF000000, -lit * .6f) : ScanData.mix(col, 0xFFFFFFFF, lit * .5f);
+                float deepC = Math.max(0, -(z[i][j] + z[i + 1][j + 1]) / 2);
+                col = ScanData.mix(col, 0xFF000000, deepC * .35f * h2d);
+                path.reset();
+                path.moveTo(x0 + z[i][j] * amp * .5f, y0 - z[i][j] * amp);
+                path.lineTo(x1 + z[i + 1][j] * amp * .5f + .7f, y0 - z[i + 1][j] * amp);
+                path.lineTo(x1 + z[i + 1][j + 1] * amp * .5f + .7f, y1 - z[i + 1][j + 1] * amp + .7f);
+                path.lineTo(x0 + z[i][j + 1] * amp * .5f, y1 - z[i][j + 1] * amp + .7f);
+                path.close(); q.setColor(col); c.drawPath(path, q);
+            }
+            // enine ince çizgiler (20 cm) ve hat çizgileri yüzeyle birlikte eğilir: çukur buradan belli olur
+            q.setStyle(Paint.Style.STROKE); q.setStrokeWidth(1.5f); q.setColor(0x70FFFFFF); q.setAntiAlias(true);
+            for (float m = .2f; m < d.length; m += .2f) {
+                float along = m / d.length; path.reset();
+                for (int i = 0; i <= nx; i++) {
+                    float v = dent(i / (float) nx, along, top), x = bw * i / (float) nx + v * amp * .5f, y = bh * (1 - along) - v * amp;
+                    if (i == 0) path.moveTo(x, y); else path.lineTo(x, y);
+                }
+                c.drawPath(path, q);
+            }
+            q.setStyle(Paint.Style.STROKE); q.setStrokeWidth(2.5f); q.setColor(0xCCFFFFFF); q.setAntiAlias(true);
+            for (int k = 1; k < d.nLanes; k++) {
+                float u = k / (float) d.nLanes; path.reset();
+                for (int j = 0; j <= ny; j++) {
+                    float v = dent(u, 1 - j / (float) ny, top), x = bw * u + v * amp * .5f, y = bh * j / (float) ny - v * amp;
+                    if (j == 0) path.moveTo(x, y); else path.lineTo(x, y);
+                }
+                c.drawPath(path, q);
+            }
+            return out;
         }
 
         Bitmap build() {
             int bw = Math.min(480, d.nLanes * 80), bh = 900;                  // yüksek çözünürlük: piksel görünmez
-            float R1 = d.range(1f), Rs = d.range(gain);
+            float top = 1f;                                  // seçili yerin en güçlü değeri: renk ve çukur ona göre
+            for (int y = 0; y <= 100; y++) for (int x = 0; x <= 40; x++)
+                if (!hasSel() || inSel(x / 40f, y / 100f)) top = Math.max(top, Math.abs(d.atSoft(x / 40f * d.nLanes - .5f, y / 100f * (d.rows - 1))));
+            float R1 = d.range(1f), Rs = hasSel() ? Math.max(3f, top) / gain : d.range(gain);
             int[] px = new int[bw * bh]; boolean[] m = new boolean[bw * bh];
             for (int y = 0; y < bh; y++) for (int x = 0; x < bw; x++) {
                 float v = d.atSoft((x + .5f) / bw * d.nLanes - .5f, (1 - (y + .5f) / bh) * (d.rows - 1));
                 float R = hasSel() && !inSel((x + .5f) / bw, 1 - (y + .5f) / bh) ? R1 : Rs;
-                px[y * bw + x] = relief(vivid(ScanData.color(v, R)), x, y, bw, bh, v, R); m[y * bw + x] = inShape(v) && inSel((x + .5f) / bw, 1 - (y + .5f) / bh);
+                px[y * bw + x] = vivid(ScanData.color(v, R)); m[y * bw + x] = inShape(v) && inSel((x + .5f) / bw, 1 - (y + .5f) / bh);
             }
             if (shape > 0) for (int y = 0; y < bh; y++) for (int x = 0; x < bw; x++) {
                 int i = y * bw + x; if (!m[i]) continue;
                 boolean border = x == 0 || y == 0 || x == bw - 1 || y == bh - 1 || !m[i - 1] || !m[i + 1] || !m[i - bw] || !m[i + bw];
                 if (border) px[i] = Color.WHITE;
             }
-            return Bitmap.createBitmap(px, bw, bh, Bitmap.Config.ARGB_8888);
+            Bitmap flat = Bitmap.createBitmap(px, bw, bh, Bitmap.Config.ARGB_8888);
+            return h2d > 0 ? sink(flat, px, bw, bh, top) : flat;
         }
 
         /** Yayılımı karartır; her cismi tahmin edilen yerinde artı işaretli tek nokta olarak gösterir */
@@ -457,7 +499,7 @@ public class AnalysisPanel extends FrameLayout {
             if (points) drawPoints(c, x0, y0, rw, rh);
             p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(dp(1.2f)); p.setColor(0xDDFFFFFF);
             c.drawRect(r, p);
-            for (int k = 1; k < d.nLanes; k++) { float x = x0 + rw * k / d.nLanes; c.drawLine(x, y0, x, y0 + rh, p); }
+            if (h2d <= 0) for (int k = 1; k < d.nLanes; k++) { float x = x0 + rw * k / d.nLanes; c.drawLine(x, y0, x, y0 + rh, p); }
             p.setStyle(Paint.Style.FILL); p.setColor(0xFFBBBBBB); p.setTextSize(dp(11));
             p.setTextAlign(Paint.Align.LEFT);
             c.drawText(f("%.2f m", L), x0 + rw + dp(4), y0 + dp(10), p);
