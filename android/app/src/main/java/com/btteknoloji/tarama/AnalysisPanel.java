@@ -206,7 +206,7 @@ public class AnalysisPanel extends FrameLayout {
         for (int r = r0; r < g.length - 1; r++) if ((g[r + 1] - half) * sg <= 0) { float t = (g[r] - half) / (g[r] - g[r + 1]); xr = (r + t) * ScanData.BIN; break; }
         if (xl < 0 || xr < 0) return null;
         float x2 = (xr - xl) / 2, h = d.phoneHeight();
-        return new float[]{Math.max(0, 1.3f * x2 - h), Math.max(0, 2.0f * x2 - h)};
+        return new float[]{Math.max(0, 1.3f * x2 - h), Math.max(0, 2.2f * x2 - h)};
     }
 
     /** En güçlü en fazla 4 ayrı anomali: {hat, satır, değer, en az, en çok} (derinlik bilinmiyorsa son ikisi -1) */
