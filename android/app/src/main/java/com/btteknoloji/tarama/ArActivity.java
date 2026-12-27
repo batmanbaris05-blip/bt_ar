@@ -1044,6 +1044,9 @@ public class ArActivity extends Activity implements SensorEventListener {
             if (ph == DRAG && anchor != null && anchor.getTrackingState() == TrackingState.TRACKING) {
                 // çizgiyi uzatırken de iki uç çapadan okunur: ARCore dünyayı düzeltse bile çizgi zeminde sabit kalır
                 Pose ap = anchor.getPose();
+                // şerit metre gibi: parmak dururken telefonu kaldırıp ileri tutunca da uç parmağın altındaki zemine gider
+                float[] tip = rayFloor(lastX, lastY, ap.ty());
+                if (tip != null && Math.hypot(tip[0] - ap.tx(), tip[2] - ap.tz()) < 20) System.arraycopy(ap.inverse().transformPoint(tip), 0, P1l, 0, 3);
                 float[] o = ap.getTranslation(), q = ap.transformPoint(P1l);
                 System.arraycopy(o, 0, P0, 0, 3);
                 System.arraycopy(q, 0, P1, 0, 3);
