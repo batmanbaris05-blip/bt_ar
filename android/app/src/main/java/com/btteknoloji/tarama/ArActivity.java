@@ -85,6 +85,11 @@ public class ArActivity extends Activity implements SensorEventListener {
     volatile float camH = 0.3f;        // telefonun zemine göre yüksekliği (m)
     volatile long lastPoseT;      // son geçerli kamera konumu: eskiyse ölçüm kaydedilmez
     ScanData data;
+    volatile long jumpUntil;                     // takip sıçradıysa bu ana kadar ölçüm kaydedilmez
+    float[] refPos;                              // sıfırlama noktası, başlangıç çapasına göre (sağa, ileri)
+    boolean checking;                            // kayma kontrolü ölçümü sürüyor
+    float scanH = Float.NaN; long lastHWarn;     // taramanın yürüme yüksekliği
+    TextView driftBtn;
     volatile float[][] bSum; volatile int[][] bCnt;      // canlı renkler için 10 cm'lik kutular
     long lastWarn;
     volatile boolean onRing; long ringSince;      // telefon başlangıç halkasının tam üstünde mi
@@ -168,7 +173,9 @@ public class ArActivity extends Activity implements SensorEventListener {
         TextView anaBtn = Ui.pillText(this, "Analiz", Ui.GOLD, 0xFF04181B, 0);
         TextView newBtn = Ui.pillText(this, "Yeni tarama", Ui.DARK, Ui.GOLD, Ui.GOLD);
         LinearLayout.LayoutParams cl = new LinearLayout.LayoutParams(-2, -2); cl.setMargins(dp(6), 0, dp(6), dp(18));
-        camBar.addView(anaBtn, cl); camBar.addView(newBtn, cl);
+        driftBtn = Ui.pillText(this, "Kayma testi", Ui.DARK, Color.WHITE, Ui.GOLD);
+        camBar.addView(anaBtn, cl); camBar.addView(driftBtn, cl); camBar.addView(newBtn, cl);
+        driftBtn.setOnClickListener(v -> driftCheck());
         lower.addView(camBar);
         bottom = new LinearLayout(this); bottom.setOrientation(LinearLayout.VERTICAL); 
         bottom.setPadding(dp(12), 0, dp(12), dp(6));
@@ -246,7 +253,7 @@ public class ArActivity extends Activity implements SensorEventListener {
     }
     void resetWarm() { ready = false; warm = 0; warmT = 0; warmStart = 0; }
     void retake() { if (phase >= SCAN) return; phase = CAMERA; }
-    void newScan() { reader.release(); calibrated = false; base = Float.NaN; resetWarm(); data = null; bSum = null; bCnt = null; lane = 0; laneState = WAIT_CAL; paused = false; phase = CAMERA; }
+    void newScan() { refCollecting = false; checking = false; if (refView != null) refView.setVisibility(View.GONE); refPos = null; scanH = Float.NaN; reader.release(); calibrated = false; base = Float.NaN; resetWarm(); data = null; bSum = null; bCnt = null; lane = 0; laneState = WAIT_CAL; paused = false; phase = CAMERA; }
 
     // =================================================================== ARCore ayar modları (takip yüzdesini canlı karşılaştırmak için)
     static final String[] MODES = {"varsayılan", "odak otomatik", "derinlik kapalı", "görüntü sabitleme (EIS)", "odak otomatik + derinlik kapalı", "sade (ARCore varsayılanı)"};
@@ -328,7 +335,7 @@ public class ArActivity extends Activity implements SensorEventListener {
         data = new ScanData(nLanes, spacing, laneLen, side);
         int bins = (int) Math.ceil(laneLen / 0.1f) + 1;
         bSum = new float[nLanes][bins]; bCnt = new int[nLanes][bins];
-        lane = 0; paused = false; phase = SCAN;
+        lane = 0; paused = false; scanH = Float.NaN; phase = SCAN;
         if (!calibrated) { laneState = WAIT_CAL; startRef(); } else laneState = GOTO;
     }
     void calibrateCmd() {
@@ -338,6 +345,7 @@ public class ArActivity extends Activity implements SensorEventListener {
     void setPaused(boolean p) { paused = p; }
     void startWalk() {
         if (!camTrack) { toast("Kamera takip etmiyor: telefonu yola doğru tutup biraz gezdirin"); return; }
+        if (!lineOk) { toast("Çizgi aranıyor: başlangıç noktasına bakın"); return; }
         laneCoords();
         if (Math.hypot(curS, curOff) > RING_R) { toast("Halkanın tam üstüne gelin"); return; }
         onRing = false; ringSince = 0;
@@ -388,6 +396,7 @@ public class ArActivity extends Activity implements SensorEventListener {
     // ---- kalibrasyon (zemin referansı)
     void startRef() {
         if (refCollecting) return;
+        if (phase == RESULT) { toast("Kayma testi ya da yeni tarama seçin"); return; }
         if (mag == null || !has || SystemClock.elapsedRealtime() - lastRead > 1000) { toast("Manyetik sensör verisi yok"); return; }
         reader.freeze();            // kalibrasyondan itibaren telefonun düzeltmesi değişmez
         synchronized (refList) { refList.clear(); }
@@ -399,12 +408,50 @@ public class ArActivity extends Activity implements SensorEventListener {
         refCollecting = false;
         float s = 0, s2 = 0; int n;
         synchronized (refList) { n = refList.size(); for (float v : refList) { s += v; s2 += v * v; } }
+        if (checking) {
+            checking = false;
+            if (n < 10) { refView.setVisibility(View.GONE); toast("Ölçüm alınamadı, tekrar deneyin"); return; }
+            float diff = s / n - base, lim = Math.max(2f, noise * 3);
+            refView.mode = 2; refView.value = diff; refView.noise = noise; refShowUntil = SystemClock.elapsedRealtime() + 3000;
+            boolean ok = Math.abs(diff) <= lim;
+            Beeper.tone(ok ? 1320 : 400, ok ? 150 : 600);
+            String msg = ok ? "Sıfır noktası yerinde: kayma görünmüyor" : "Değer kaymış: taramayı tekrarlayın";
+            toast(msg + String.format(TR, " (%+.1f µT)", diff)); say(msg);
+            return;
+        }
         if (n < 10) { refView.setVisibility(View.GONE); if (phase == SCAN) laneState = calibrated ? GOTO : WAIT_CAL; toast("Ölçüm alınamadı, tekrar deneyin"); return; }
         float m = s / n; base = m; noise = (float) Math.sqrt(Math.max(0, s2 / n - m * m));
         refView.mode = 2; refView.value = m; refView.noise = noise; refShowUntil = SystemClock.elapsedRealtime() + 3000;
         calibrated = true; Beeper.tone(1200, 120);
+        refPos = null;
+        if (phase >= DRAWN && lineOk && camTrack) refPos = fromOrigin();
+        if (m < 20 || m > 75) toast("Zemin değeri olağan dışı: metalden uzaklaşın, havada 8 çizip yeni tarama açın");
         if (phase == DRAWN) startScan();                 // Başlat'a basmaya gerek yok
         else if (phase == SCAN && laneState != WALK) laneState = GOTO;
+    }
+
+    /** Telefonun başlangıç çapasına göre yeri: (sağa, ileri) metre */
+    float[] fromOrigin() {
+        float x, z, fx, fz; synchronized (camP) { x = camP[0]; z = camP[2]; fx = camF[0]; fz = camF[2]; }
+        synchronized (O) {
+            float dx = x - O[0], dz = z - O[2];      // {sağa, ileri, bakış yönü sağa, bakış yönü ileri}
+            return new float[]{dx * Rv[0] + dz * Rv[2], dx * D[0] + dz * D[2], fx * Rv[0] + fz * Rv[2], fx * D[0] + fz * D[2]};
+        }
+    }
+    /** Tarama sonunda sıfırlama noktasına dönüp aynı değeri okuyor muyuz */
+    void driftCheck() {
+        if (phase != RESULT || refCollecting || Float.isNaN(base)) return;
+        if (mag == null || !has || SystemClock.elapsedRealtime() - lastRead > 1000) { toast("Manyetik sensör verisi yok"); return; }
+        if (refPos != null) {
+            if (!camTrack || !lineOk) { toast("Çizgi aranıyor: başlangıç noktasına bakın"); return; }
+            float[] p = fromOrigin();
+            float dist = (float) Math.hypot(p[0] - refPos[0], p[1] - refPos[1]);
+            if (dist > 0.3f) { toast(String.format(TR, "Sıfırladığınız noktaya dönün (%.1f m uzaktasınız)", dist)); return; }
+            if (p[2] * refPos[2] + p[3] * refPos[3] < 0.87f) { toast("Sıfırlarken baktığınız yöne dönün"); return; }
+        } else toast("Sıfırladığınız yerde, aynı tutuşla bekleyin");
+        synchronized (refList) { refList.clear(); }          // düzeltme aynı kalır: freeze çağrılmaz
+        refT0 = SystemClock.elapsedRealtime(); checking = true; refCollecting = true;
+        refView.mode = 1; refView.setVisibility(View.VISIBLE);
     }
 
     // =================================================================== döngü
@@ -424,6 +471,12 @@ public class ArActivity extends Activity implements SensorEventListener {
                 float can = 1.5f * Math.min(200, now - lastStepT) / 1000f; lastStepT = now;
                 if (curS > maxS) maxS = Math.min(curS, maxS + can);
                 progress = Math.max(0, Math.min(1f, maxS / laneLen));
+                if (Float.isNaN(scanH) && maxS > 0.4f) scanH = camH;
+                if (!Float.isNaN(scanH) && Math.abs(camH - scanH) > 0.12f && now - lastHWarn > 5000) {
+                    lastHWarn = now; Beeper.tone(500, 200);
+                    String w = camH > scanH ? "Telefonu biraz indirin" : "Telefonu biraz kaldırın";
+                    toast(w); say(w);
+                }
                 if (maxS >= laneLen) endLane("yürüyüş tamam");
                 else if (Math.abs(curOff) > Math.max(0.25f, spacing * 0.6f) && now - lastWarn > 2500) { lastWarn = now; Beeper.tone(400, 80); }
             } else if (laneState == GOTO) {
@@ -487,8 +540,8 @@ public class ArActivity extends Activity implements SensorEventListener {
         lastRead = now;
         smooth = filt.add(t); has = true;
         float quick = recFilt.add(t);
-        if (refCollecting) synchronized (refList) { refList.add(smooth); }
-        if (phase == SCAN && laneState == WALK && !paused && camTrack && lineOk && now - lastPoseT <= 150 && !Float.isNaN(base) && now - lastSample >= 40) {
+        if (refCollecting && now - refT0 >= 500) synchronized (refList) { refList.add(smooth); }   // süzgeç otursun
+        if (phase == SCAN && laneState == WALK && !paused && camTrack && lineOk && now - lastPoseT <= 150 && now >= jumpUntil && !Float.isNaN(base) && now - lastSample >= 40) {
             lastSample = now;
             float d = quick - base;
             laneCoords();
@@ -892,6 +945,12 @@ public class ArActivity extends Activity implements SensorEventListener {
             if (ph == DRAWN && anchor != null && (builtSide != side || builtCount != wantLanes || builtSpacing != spacing)) buildLanes();
             if (ph >= DRAWN) followAnchor();
             lineOk = ph < DRAWN || anchor == null || anchor.getTrackingState() == TrackingState.TRACKING;
+            if (ph == SCAN && lineOk && !sameFrame) {
+                // iki kare arasında telefon çizgiye göre yürünemeyecek kadar yer değiştirdiyse takip sıçramıştır
+                float[] p = fromOrigin();
+                if (prevRel != null && now - prevRelT < 100 && Math.hypot(p[0] - prevRel[0], p[1] - prevRel[1]) > 0.25f) jumpUntil = now + 500;
+                prevRel = p; prevRelT = now;
+            }
             if (ph == DRAG && anchor != null && anchor.getTrackingState() == TrackingState.TRACKING) {
                 // çizgiyi uzatırken de iki uç çapadan okunur: ARCore dünyayı düzeltse bile çizgi zeminde sabit kalır
                 Pose ap = anchor.getPose();
@@ -915,6 +974,7 @@ public class ArActivity extends Activity implements SensorEventListener {
             if (snapReq) { snapReq = false; grab(); }
         }
 
+        float[] prevRel; long prevRelT;
         Anchor anchor; Pose anchor0; final float[] Dl = new float[3]; final float[] P1l = new float[3];   // P1l: bitiş ucu, çapaya göre
         void onTouch(Frame fr, int a, float x, float y) {
             if (a == 1 && phase == CAMERA) {
@@ -923,7 +983,7 @@ public class ArActivity extends Activity implements SensorEventListener {
                 HitResult h = floorHit(fr, x, y);
                 if (h == null) { ui.post(() -> toast("Zemin bulunamadı: telefonu yerinde döndürmeyin, 1-2 adım yana ve ileri yürüyerek yavaşça gezdirin")); return; }
                 // nokta, ölçüm uygulamalarındaki gibi gerçek zemine çapa ile sabitlenir
-                clearAnchors();
+                clearAnchors(); refPos = null;
                 anchor = h.createAnchor(); floorPlane = (Plane) h.getTrackable(); lanes.add(anchor); nLanes = 1; laneU[0] = laneW[0] = 0;
                 anchor0 = anchor.getPose();
                 float[] p = anchor0.getTranslation();
