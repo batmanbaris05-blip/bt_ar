@@ -213,6 +213,30 @@ public class AnalysisPanel extends FrameLayout {
         return new float[]{Math.max(0, 1.3f * x2 - h), Math.max(0, 2.2f * x2 - h)};
     }
 
+    /** Yakındaki bütün ölçümlere nokta dipol uydurarak derinlik; güvenilir değilse null */
+    float[] dipoleDepth(int lane, int r0) {
+        float h = d.phoneHeight();
+        if (Math.abs(h - 0.9f) < 1e-4f) return null;          // eski kayıtlarda yükseklik gerçek değil
+        String key = System.identityHashCode(d) + ":" + d.count + ":" + lane + ":" + r0;
+        if (fitCache.containsKey(key)) return fitCache.get(key);
+        float x0 = d.side * lane * d.spacing, y0 = r0 * ScanData.BIN;
+        java.util.List<float[]> near = new java.util.ArrayList<>();
+        int lanes = 0;
+        for (int l = 0; l < d.nLanes; l++) {
+            int before = near.size();
+            for (float[] p : d.pts[l]) if (Math.hypot(p[2] - x0, p[0] - y0) <= 1.0) near.add(new float[]{p[2], p[0], p[1]});
+            if (near.size() - before >= 5) lanes++;
+        }
+        int skip = near.size() / 250 + 1;                    // telefonda hızlı kalsın
+        java.util.List<float[]> use = new java.util.ArrayList<>();
+        for (int i = 0; i < near.size(); i += skip) use.add(near.get(i));
+        DipoleFit.Result r = lanes >= 2 ? DipoleFit.fit(use, h, x0, y0) : null;
+        float[] out = r == null ? null : new float[]{(float) r.min, (float) r.max};
+        fitCache.put(key, out);
+        return out;
+    }
+    private final java.util.HashMap<String, float[]> fitCache = new java.util.HashMap<>();
+
     /** En güçlü en fazla 4 ayrı anomali: {hat, satır, değer, en az, en çok} (derinlik bilinmiyorsa son ikisi -1) */
     java.util.List<float[]> anomalies() {
         float min = ScanData.scale(Math.max(2.5f, d.noise * 4), d.noise);
@@ -230,7 +254,8 @@ public class AnalysisPanel extends FrameLayout {
             boolean same = false;          // aynı cismin komşu hattaki ya da yakındaki tepesi
             for (float[] o : out) if (o[2] * q[2] > 0 && Math.abs(o[0] - q[0]) <= 1 && Math.abs(o[1] - q[1]) * ScanData.BIN < 0.6f) same = true;
             if (same) continue;
-            float[] z = depthAt((int) q[0], (int) q[1]);
+            float[] z = dipoleDepth((int) q[0], (int) q[1]);      // önce bütün noktalara uydurma
+            if (z == null) z = depthAt((int) q[0], (int) q[1]);  // olmazsa genişlikten
             if (z != null) { q[3] = z[0]; q[4] = z[1]; }
             out.add(q);
             if (out.size() == 4) break;
