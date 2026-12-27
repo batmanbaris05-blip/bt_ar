@@ -412,6 +412,7 @@ public class ArActivity extends Activity implements SensorEventListener {
         else if (refView.mode == 2 && now > refShowUntil) { refView.mode = 0; refView.setVisibility(View.GONE); }
 
         int ph = phase;
+        if (!lineOk) { ringSince = 0; onRing = false; }
         if (ph == SCAN && camTrack && lineOk) {
             laneCoords();
             if (laneState == WALK && !paused) {
@@ -737,6 +738,8 @@ public class ArActivity extends Activity implements SensorEventListener {
                 if (modeIdx < 0 || modeIdx >= MODES.length) modeIdx = 0;
                 session.configure(buildConfig(modeIdx));
                 loadCamConfigs();
+                java.util.List<CameraConfig> first = session.getSupportedCameraConfigs(new CameraConfigFilter(session));
+                if (!first.isEmpty()) session.setCameraConfig(first.get(0));
                 updateCamInfo();
             }
             session.resume(); gl.onResume();
