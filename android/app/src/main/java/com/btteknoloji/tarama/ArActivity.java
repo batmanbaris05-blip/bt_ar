@@ -918,7 +918,7 @@ public class ArActivity extends Activity implements SensorEventListener {
                 if (h == null) { ui.post(() -> toast("Zemin bulunamadı: telefonu yerinde döndürmeyin, 1-2 adım yana ve ileri yürüyerek yavaşça gezdirin")); return; }
                 // nokta, ölçüm uygulamalarındaki gibi gerçek zemine çapa ile sabitlenir
                 clearAnchors();
-                anchor = h.createAnchor(); lanes.add(anchor); nLanes = 1; laneU[0] = laneW[0] = 0;
+                anchor = h.createAnchor(); floorPlane = (Plane) h.getTrackable(); lanes.add(anchor); nLanes = 1; laneU[0] = laneW[0] = 0;
                 anchor0 = anchor.getPose();
                 float[] p = anchor0.getTranslation();
                 System.arraycopy(p, 0, P0, 0, 3); System.arraycopy(p, 0, P1, 0, 3);
@@ -947,6 +947,13 @@ public class ArActivity extends Activity implements SensorEventListener {
         }
         final java.util.ArrayList<Anchor> lanes = new java.util.ArrayList<>(); Anchor endAnchor; float lastX, lastY;
         int builtSide, builtCount; float builtSpacing;
+        Plane floorPlane;
+        /** Yan hatlar da ilk nokta gibi zemin düzlemine bağlanır; düzlem yoksa serbest çapa */
+        Anchor floorAnchor(Pose pose) {
+            Plane pl = floorPlane;
+            while (pl != null && pl.getSubsumedBy() != null) pl = pl.getSubsumedBy();
+            return pl != null && pl.getTrackingState() == TrackingState.TRACKING ? pl.createAnchor(pose) : session.createAnchor(pose);
+        }
         /** İlk çizgiden, seçilen sayı ve aralıkla bütün hatlar; her biri kendi çapasında */
         void buildLanes() {
             for (Anchor a : lanes) if (a != anchor) a.detach();
@@ -954,7 +961,7 @@ public class ArActivity extends Activity implements SensorEventListener {
             builtSide = side; builtCount = wantLanes; builtSpacing = spacing;
             for (int i = 1; i < builtCount; i++) {
                 float u = builtSide * i * builtSpacing;
-                lanes.add(session.createAnchor(Pose.makeTranslation(O[0] + Rv[0] * u, O[1], O[2] + Rv[2] * u)));
+                lanes.add(floorAnchor(Pose.makeTranslation(O[0] + Rv[0] * u, O[1], O[2] + Rv[2] * u)));
             }
             nLanes = builtCount;
             for (int i = 0; i < nLanes; i++) { laneU[i] = builtSide * i * builtSpacing; laneW[i] = 0; }
