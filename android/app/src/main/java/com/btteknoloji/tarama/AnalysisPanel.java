@@ -529,6 +529,14 @@ public class AnalysisPanel extends FrameLayout {
             float[][] v = new float[C][Rr], X = new float[C][Rr], Y = new float[C][Rr], Z = new float[C][Rr];
             float ca = (float) Math.cos(yaw), sa = (float) Math.sin(yaw), cb = (float) Math.cos(pitch), sb = (float) Math.sin(pitch);
             float sc = Math.min(getWidth(), getHeight()) * 0.95f / M * zoom, cx = getWidth() / 2f, cy = getHeight() / 2f;
+            // seçim + derinlik kaydırıcısı: seçili yerdeki güçlü bölge köşeli blok olur (mavi çöker, kırmızı yükselir)
+            boolean block = !flat && hasSel() && selD > 0;
+            float hiSel = 0, loSel = 0;
+            float[][] H = new float[C][Rr];
+            if (block) for (int i = 0; i < C; i++) for (int j = 0; j < Rr; j++) if (inSel((i + .5f) / C, j / (float) (Rr - 1))) {
+                float val = d.at((i + .5f) / C * d.nLanes - .5f, j / (float) (Rr - 1) * (d.rows - 1));
+                hiSel = Math.max(hiSel, val); loSel = Math.min(loSel, val);
+            }
             for (int i = 0; i < C; i++) for (int j = 0; j < Rr; j++) {
                 float val = d.at((i + .5f) / C * d.nLanes - .5f, j / (float) (Rr - 1) * (d.rows - 1));
                 v[i][j] = val;
@@ -538,6 +546,11 @@ public class AnalysisPanel extends FrameLayout {
                 float along = j / (float) (Rr - 1);
                 if (!flat && selH != 0 && inSel((i + .5f) / C, along))    // sinyal gücüne göre yükselt / derinleştir
                     z += selH * Math.min(1.5f, Math.abs(val) / R) * M * 0.3f;
+                if (block && inSel((i + .5f) / C, along)) {
+                    int side = val > 0 && val >= hiSel * .5f && hiSel > 1 ? 1 : val < 0 && val <= loSel * .5f && loSel < -1 ? -1 : 0;
+                    z = side * selD * M * 0.3f;               // düz taban, dik kenar
+                }
+                H[i][j] = z;
                 float x1 = x * ca - y * sa, y1 = x * sa + y * ca;
                 X[i][j] = cx + x1 * sc; Y[i][j] = cyy - (y1 * cb + z * sb) * sc; Z[i][j] = y1 * sb - z * cb;
             }
@@ -578,6 +591,10 @@ public class AnalysisPanel extends FrameLayout {
                 float val = (v[i][j] + v[i + 1][j] + v[i][j + 1] + v[i + 1][j + 1]) / 4;
                 int col = vivid(ScanData.color(val, R));
                 if (shape > 0 && !inShape(val)) col = ScanData.mix(0xFF000000, col, .35f);
+                if (block) {                                  // dik yüzler koyu: köşeler belli olsun
+                    float step = Math.max(Math.abs(H[i][j] - H[i + 1][j + 1]), Math.abs(H[i + 1][j] - H[i][j + 1]));
+                    if (step > selD * M * 0.15f) col = ScanData.mix(0xFF000000, col, .55f);
+                }
                 path.reset();
                 path.moveTo(X[i][j], Y[i][j]); path.lineTo(X[i + 1][j], Y[i + 1][j]); path.lineTo(X[i + 1][j + 1], Y[i + 1][j + 1]); path.lineTo(X[i][j + 1], Y[i][j + 1]); path.close();
                 p.setStyle(Paint.Style.FILL); p.setColor(col); if (ug) p.setAlpha(flat ? 70 : 150); c.drawPath(path, p);
