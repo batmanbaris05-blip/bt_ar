@@ -18,9 +18,11 @@ public class AnalysisPanel extends FrameLayout {
     float gain = 1f, h3d = .2f, shape = 0f;
     boolean points = true; TextView pointBtn;            // 2D: yayılım yerine net hedef noktaları
     // seçili bölüm (ses kırpma gibi): hat boyunun 0..1 arası; selH yalnız bu bölümün 3D şeklini değiştirir
-    float selA = 0f, selB = 1f, selH = 0f, selD = -1f;   // selD: seçili bölümün kendi derinliği (-1 = genelle aynı)
-    boolean hasSel() { return selA > 0.001f || selB < 0.999f; }
-    float depthGain(float along) { return selD >= 0 && hasSel() && along >= selA && along <= selB ? selD : h3d; }
+    float selA = 0f, selB = 1f, selL = 0f, selR = 1f, selH = 0f, selD = -1f;   // selL..selR: enine (soldan 0..1)
+    TextView selTxt;   // selD: seçili bölümün kendi derinliği (-1 = genelle aynı)
+    boolean hasSel() { return selA > 0.001f || selB < 0.999f || selL > 0.001f || selR < 0.999f; }
+    boolean inSel(float across, float along) { return across >= selL && across <= selR && along >= selA && along <= selB; }
+    float depthGain(float across, float along) { return selD >= 0 && hasSel() && inSel(across, along) ? selD : h3d; }
     LinearLayout rowA, rowB, rowH; SeekBar barA, barB, barH; TextView vA, vB, vH; int tab = 1, selLane = 0;
 
     TextView info, peakTxt, shapeTxt, laneSel, measured;
@@ -97,7 +99,11 @@ public class AnalysisPanel extends FrameLayout {
         rowB = slider("Seçim sonu", 100, 100, vB, p -> { selB = p / 100f; if (selB < selA + .02f) selB = Math.min(1, selA + .02f); refresh(); });
         rowH = slider("Seçim şekli", 100, 50, vH, p -> { selH = (p - 50) / 50f; refresh(); });
         barA = (SeekBar) rowA.getChildAt(1); barB = (SeekBar) rowB.getChildAt(1); barH = (SeekBar) rowH.getChildAt(1);
-        v.addView(rowA); v.addView(rowB); v.addView(rowH);
+        selTxt = Ui.pillText(c, "", 0xFF0D2A2E, Color.WHITE, Ui.GOLD); selTxt.setTextSize(14); selTxt.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams sll = new LinearLayout.LayoutParams(-2, -2); sll.gravity = Gravity.CENTER_HORIZONTAL; sll.bottomMargin = dp(6);
+        v.addView(selTxt, sll);
+        selTxt.setOnClickListener(x -> { selA = selL = 0; selB = selR = 1; selD = -1; refresh(); });
+        v.addView(rowH);
         v.addView(slider("Sinyal", 40, 0, vGain, p -> { gain = 1 + p / 10f; refresh(); }));
         rowShape = slider("Güçlü yeri ayır", 100, 0, vShape, p -> { shape = p / 100f; refresh(); });
         v.addView(rowShape);
@@ -157,7 +163,7 @@ public class AnalysisPanel extends FrameLayout {
 
     public void setData(ScanData data, Bitmap snap) {
         d = data; snapshot = snap; selLane = d.peakLane; gain = 1f; shape = 0f; h3d = ScanData.depth / 10f; ((SeekBar) row3d.getChildAt(1)).setProgress(ScanData.depth * 10);
-        barA.setProgress(0); barB.setProgress(100); barH.setProgress(50); selA = 0; selB = 1; selH = 0; selD = -1;
+        barA.setProgress(0); barB.setProgress(100); barH.setProgress(50); selA = 0; selB = 1; selL = 0; selR = 1; selH = 0; selD = -1;
         map2d.cache = null; map2d.zoom = 1; map2d.panX = map2d.panY = 0; map3d.zoom = 1;
         setTab(snap != null ? 0 : 1);
     }
@@ -177,7 +183,7 @@ public class AnalysisPanel extends FrameLayout {
         map3d.setVisibility(t == 2 || t == 3 ? VISIBLE : GONE);
         pointBtn.setVisibility(t == 1 ? VISIBLE : GONE);
         row3d.setVisibility(t == 1 || t == 2 ? VISIBLE : GONE);
-        rowA.setVisibility(t == 1 || t == 2 ? VISIBLE : GONE); rowB.setVisibility(t == 1 || t == 2 ? VISIBLE : GONE);
+        selTxt.setVisibility(t == 1 || t == 2 ? VISIBLE : GONE);
         rowH.setVisibility(t == 2 ? VISIBLE : GONE);
         if (t == 0) snapImg.setImageBitmap(snapshot);
         refresh();
@@ -186,7 +192,8 @@ public class AnalysisPanel extends FrameLayout {
     void refresh() {
         if (d == null) return;
         pointBtn.setText(points ? "Görünüm: Nokta" : "Görünüm: Yayılım");
-        vA.setText(f("%.2f m", selA * d.length)); vB.setText(f("%.2f m", selB * d.length));
+        selTxt.setText(!hasSel() ? "Seçim: haritada kenarlardan tutup çekin"
+                : f("Seçim %.2f–%.2f m · en %d cm  ✕ kaldır", selA * d.length, selB * d.length, Math.round((selR - selL) * d.width() * 100)));
         ((SeekBar) row3d.getChildAt(1)).setProgress(Math.round((hasSel() && selD >= 0 ? selD : h3d) * 100));
         vH.setText(selH == 0 ? "Düz" : f("%+d%%", Math.round(selH * 100)));
         v3d.setText(f("%d%%", Math.round((hasSel() && selD >= 0 ? selD : h3d) * 100)));
@@ -292,9 +299,11 @@ public class AnalysisPanel extends FrameLayout {
 
     // ===================================================== 2D
     class Map2DView extends View {
-        Bitmap cache; float shapeArea, shapeW, shapeL; boolean edge;
+        Bitmap cache; float shapeArea, shapeW, shapeL; boolean edge, handles = true;
         final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG), bp = new Paint(Paint.FILTER_BITMAP_FLAG);
         float zoom = 1f, panX, panY, lx, ly;
+        float mx, my, mw, mh;          // haritanın ekrandaki yeri (büyütmeden önceki)
+        int grab; float gx, gy;        // tutulan kenarlar (1 sol, 2 sağ, 4 üst, 8 alt; 16 bütün kutu)
         final ScaleGestureDetector pinch; final GestureDetector taps;
         Map2DView(Context c) {
             super(c);
@@ -309,6 +318,7 @@ public class AnalysisPanel extends FrameLayout {
         @SuppressLint("ClickableViewAccessibility")
         @Override public boolean onTouchEvent(MotionEvent e) {
             pinch.onTouchEvent(e); taps.onTouchEvent(e);
+            if (crop(e)) return true;
             // büyütülmüşken ya da iki parmakta sayfa kaymasın
             getParent().requestDisallowInterceptTouchEvent(zoom > 1.01f || e.getPointerCount() > 1);
             if (e.getActionMasked() == MotionEvent.ACTION_MOVE && e.getPointerCount() == 1 && !pinch.isInProgress() && zoom > 1.01f) {
@@ -316,6 +326,46 @@ public class AnalysisPanel extends FrameLayout {
             }
             int keep = e.getActionMasked() == MotionEvent.ACTION_POINTER_UP && e.getActionIndex() == 0 ? 1 : 0;
             lx = e.getX(keep); ly = e.getY(keep);
+            return true;
+        }
+
+        /** Resim kırpar gibi: kenardan ya da köşeden tutup çek; kutunun içinden tutunca kutu kayar */
+        boolean crop(MotionEvent e) {
+            int a = e.getActionMasked();
+            if (e.getPointerCount() > 1) { grab = 0; return false; }
+            if (mw <= 0 || mh <= 0) return false;
+            // parmağın haritadaki yeri: enine soldan 0..1, boyuna başlangıçtan 0..1
+            float sx = (e.getX() - panX - getWidth() / 2f) / zoom + getWidth() / 2f;
+            float sy = (e.getY() - panY - getHeight() / 2f) / zoom + getHeight() / 2f;
+            float u = (sx - mx) / mw, v = 1 - (sy - my) / mh;
+            if (a == MotionEvent.ACTION_DOWN) {
+                grab = 0;
+                float tx = dp(26) / (zoom * mw), ty = dp(26) / (zoom * mh);
+                boolean inX = u > selL - tx && u < selR + tx, inY = v > selA - ty && v < selB + ty;
+                if (inY && Math.abs(u - selL) < tx && Math.abs(u - selL) <= Math.abs(u - selR)) grab |= 1;
+                else if (inY && Math.abs(u - selR) < tx) grab |= 2;
+                if (inX && Math.abs(v - selB) < ty && Math.abs(v - selB) <= Math.abs(v - selA)) grab |= 4;
+                else if (inX && Math.abs(v - selA) < ty) grab |= 8;
+                if (grab == 0 && hasSel() && u > selL && u < selR && v > selA && v < selB) grab = 16;
+                gx = u; gy = v;
+                if (grab != 0) getParent().requestDisallowInterceptTouchEvent(true);
+                return grab != 0;
+            }
+            if (grab == 0) return false;
+            if (a == MotionEvent.ACTION_MOVE) {
+                u = Math.max(0, Math.min(1, u)); v = Math.max(0, Math.min(1, v));
+                if (grab == 16) {
+                    float du = Math.max(-selL, Math.min(1 - selR, u - gx)), dv = Math.max(-selA, Math.min(1 - selB, v - gy));
+                    selL += du; selR += du; selA += dv; selB += dv; gx = u; gy = v;
+                } else {
+                    float minU = Math.min(1, 0.1f / d.width()), minV = Math.min(1, 0.1f / d.length);   // en küçük 10 cm
+                    if ((grab & 1) != 0) selL = Math.max(0, Math.min(u, selR - minU));
+                    if ((grab & 2) != 0) selR = Math.min(1, Math.max(u, selL + minU));
+                    if ((grab & 4) != 0) selB = Math.min(1, Math.max(v, selA + minV));
+                    if ((grab & 8) != 0) selA = Math.max(0, Math.min(v, selB - minV));
+                }
+                refresh();
+            } else if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) grab = 0;
             return true;
         }
 
@@ -334,7 +384,7 @@ public class AnalysisPanel extends FrameLayout {
 
         /** 2D kabartma: artı yerler tümsek, eksi yerler çukur gibi gölgelenir (ışık sol üstten) */
         int relief(int col, int x, int y, int bw, int bh, float v, float R) {
-            float g = depthGain(1 - (y + .5f) / bh);
+            float g = depthGain((x + .5f) / bw, 1 - (y + .5f) / bh);
             if (g <= 0) return col;
             float k = 10f;                                                   // eğim için örnek aralığı (piksel)
             float lit = val(x + k, y + k, bw, bh) - val(x - k, y - k, bw, bh);   // sol üste bakan yüz aydınlık
@@ -402,13 +452,6 @@ public class AnalysisPanel extends FrameLayout {
             RectF r = new RectF(x0, y0, x0 + rw, y0 + rh);
             c.drawBitmap(cache, null, r, bp);
             if (points) drawPoints(c, x0, y0, rw, rh);
-            if (selA > 0 || selB < 1) {
-                float ya = y0 + rh * (1 - selA), yb = y0 + rh * (1 - selB);
-                p.setStyle(Paint.Style.FILL); p.setColor(0x99000000);
-                c.drawRect(x0, ya, x0 + rw, y0 + rh, p); c.drawRect(x0, y0, x0 + rw, yb, p);
-                p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(dp(3)); p.setColor(Ui.GOLD);
-                c.drawLine(x0, ya, x0 + rw, ya, p); c.drawLine(x0, yb, x0 + rw, yb, p);
-            }
             p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(dp(1.2f)); p.setColor(0xDDFFFFFF);
             c.drawRect(r, p);
             for (int k = 1; k < d.nLanes; k++) { float x = x0 + rw * k / d.nLanes; c.drawLine(x, y0, x, y0 + rh, p); }
@@ -418,6 +461,19 @@ public class AnalysisPanel extends FrameLayout {
             c.drawText("0", x0 + rw + dp(4), y0 + rh, p);
             p.setTextAlign(Paint.Align.CENTER);
             c.drawText(f("▲ başlangıç · en %.2f m · iki parmakla büyüt", W), x0 + rw / 2, y0 + rh + dp(16), p);
+            if (handles) {
+                mx = x0; my = y0; mw = rw; mh = rh;
+                float l = x0 + rw * selL, r2 = x0 + rw * selR, t = y0 + rh * (1 - selB), b = y0 + rh * (1 - selA);
+                p.setStyle(Paint.Style.FILL); p.setColor(0x99000000);
+                c.drawRect(x0, y0, x0 + rw, t, p); c.drawRect(x0, b, x0 + rw, y0 + rh, p);
+                c.drawRect(x0, t, l, b, p); c.drawRect(r2, t, x0 + rw, b, p);
+                p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(dp(2)); p.setColor(Ui.GOLD); c.drawRect(l, t, r2, b, p);
+                p.setStrokeWidth(dp(7)); p.setStrokeCap(Paint.Cap.ROUND);       // tutamaklar
+                float cx = (l + r2) / 2, cy = (t + b) / 2, k = dp(16);
+                c.drawLine(cx - k, t, cx + k, t, p); c.drawLine(cx - k, b, cx + k, b, p);
+                c.drawLine(l, cy - k, l, cy + k, p); c.drawLine(r2, cy - k, r2, cy + k, p);
+                p.setStrokeCap(Paint.Cap.BUTT);
+            }
         }
     }
 
@@ -473,10 +529,10 @@ public class AnalysisPanel extends FrameLayout {
                 float val = d.at((i + .5f) / C * d.nLanes - .5f, j / (float) (Rr - 1) * (d.rows - 1));
                 v[i][j] = val;
                 float x = (i + .5f) / C * W - W / 2, y = j / (float) (Rr - 1) * L - L / 2;
-                float z = flat ? 0 : Math.max(-1.5f, Math.min(1.5f, val / R)) * depthGain(j / (float) (Rr - 1)) * M * 0.35f;
+                float z = flat ? 0 : Math.max(-1.5f, Math.min(1.5f, val / R)) * depthGain((i + .5f) / C, j / (float) (Rr - 1)) * M * 0.35f;
                 float cyy = ug ? getHeight() * 0.36f : cy;
                 float along = j / (float) (Rr - 1);
-                if (!flat && selH != 0 && along >= selA && along <= selB)    // sinyal gücüne göre yükselt / derinleştir
+                if (!flat && selH != 0 && inSel((i + .5f) / C, along))    // sinyal gücüne göre yükselt / derinleştir
                     z += selH * Math.min(1.5f, Math.abs(val) / R) * M * 0.3f;
                 float x1 = x * ca - y * sa, y1 = x * sa + y * ca;
                 X[i][j] = cx + x1 * sc; Y[i][j] = cyy - (y1 * cb + z * sb) * sc; Z[i][j] = y1 * sb - z * cb;
@@ -633,10 +689,10 @@ public class AnalysisPanel extends FrameLayout {
         p.setTextSize(32); p.setFakeBoldText(false);
         c.drawText(f("%.2f × %.2f m · %d ölçüm · %+.1f / %+.1f µT", d.length, d.width(), d.count, d.vmin, d.vmax), 540, 130, p);
         map2d.cache = null;
-        float a0 = selA, b0 = selB; selA = 0; selB = 1;
+        map2d.handles = false;                          // kaydedilen resimde seçim kutusu olmaz
         boolean pts0 = points; points = false;          // kaydedilen resim ölçülen yayılımı gösterir
         c.save(); c.translate(0, 160); map2d.render(c, 1080, 1300); c.restore();
-        selA = a0; selB = b0; points = pts0;
+        map2d.handles = true; points = pts0;
         map2d.cache = null;
         return b;
     }
