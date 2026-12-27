@@ -6,8 +6,8 @@ android {
         applicationId 'com.btteknoloji.tarama'
         minSdk 24
         targetSdk 34
-        versionCode 69
-        versionName '4.31'
+        versionCode 70
+        versionName '4.32'
     }
     // sabit imza: her surum ayni anahtarla imzalanir, telefon ustune kurabilir
     signingConfigs { debug { storeFile rootProject.file('bt.keystore'); storePassword 'android'; keyAlias 'androiddebugkey'; keyPassword 'android' } }
