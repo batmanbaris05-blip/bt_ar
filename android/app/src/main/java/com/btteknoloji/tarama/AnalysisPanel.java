@@ -82,7 +82,7 @@ public class AnalysisPanel extends FrameLayout {
 
         // kaydırıcılar
         v3d = Ui.text(c, "", 16, Color.WHITE, true); vGain = Ui.text(c, "", 16, Color.WHITE, true); vShape = Ui.text(c, "", 16, Color.WHITE, true);
-        row3d = slider("3D yüksekliği", 100, 20, v3d, p -> { h3d = p / 100f; refresh(); });
+        row3d = slider("Derinlik (2D ve 3D)", 100, 20, v3d, p -> { h3d = p / 100f; refresh(); });
         v.addView(row3d);
         vA = Ui.text(c, "", 16, Color.WHITE, true); vB = Ui.text(c, "", 16, Color.WHITE, true); vH = Ui.text(c, "", 16, Color.WHITE, true);
         rowA = slider("Seçim başı", 100, 0, vA, p -> { selA = p / 100f; if (selA > selB - .02f) selA = Math.max(0, selB - .02f); refresh(); });
@@ -167,7 +167,7 @@ public class AnalysisPanel extends FrameLayout {
         snapBox.setVisibility(t == 0 ? VISIBLE : GONE);
         map2d.setVisibility(t == 1 ? VISIBLE : GONE);
         map3d.setVisibility(t == 2 || t == 3 ? VISIBLE : GONE);
-        row3d.setVisibility(t == 2 ? VISIBLE : GONE);
+        row3d.setVisibility(t == 1 || t == 2 ? VISIBLE : GONE);
         rowA.setVisibility(t == 1 || t == 2 ? VISIBLE : GONE); rowB.setVisibility(t == 1 || t == 2 ? VISIBLE : GONE);
         rowH.setVisibility(t == 2 ? VISIBLE : GONE);
         if (t == 0) snapImg.setImageBitmap(snapshot);
@@ -282,13 +282,26 @@ public class AnalysisPanel extends FrameLayout {
             shapeArea = in * (d.width() / bw) * (d.length / bh);
         }
 
+        /** 2D kabartma: artı yerler tümsek, eksi yerler çukur gibi gölgelenir (ışık sol üstten) */
+        int relief(int col, int x, int y, int bw, int bh, float v, float R) {
+            if (h3d <= 0) return col;
+            float k = 10f;                                                   // eğim için örnek aralığı (piksel)
+            float lit = val(x + k, y + k, bw, bh) - val(x - k, y - k, bw, bh);   // sol üste bakan yüz aydınlık
+            float f = 1 + h3d * (1.6f * Math.max(-1, Math.min(1, lit / R)) + 0.35f * Math.max(-1, Math.min(1, v / R)));
+            f = Math.max(0.3f, Math.min(1.7f, f));
+            return f < 1 ? ScanData.mix(0xFF000000, col, f) : ScanData.mix(col, 0xFFFFFFFF, Math.min(0.6f, f - 1));
+        }
+        float val(float x, float y, int bw, int bh) {
+            return d.at((x + .5f) / bw * d.nLanes - .5f, (1 - (y + .5f) / bh) * (d.rows - 1));
+        }
+
         Bitmap build() {
             int bw = Math.min(480, d.nLanes * 80), bh = 900;                  // yüksek çözünürlük: piksel görünmez
             float R = d.range(gain);
             int[] px = new int[bw * bh]; boolean[] m = new boolean[bw * bh];
             for (int y = 0; y < bh; y++) for (int x = 0; x < bw; x++) {
                 float v = d.at((x + .5f) / bw * d.nLanes - .5f, (1 - (y + .5f) / bh) * (d.rows - 1));
-                px[y * bw + x] = vivid(ScanData.color(v, R)); m[y * bw + x] = inShape(v);
+                px[y * bw + x] = relief(vivid(ScanData.color(v, R)), x, y, bw, bh, v, R); m[y * bw + x] = inShape(v);
             }
             if (shape > 0) for (int y = 0; y < bh; y++) for (int x = 0; x < bw; x++) {
                 int i = y * bw + x; if (!m[i]) continue;
