@@ -14,18 +14,13 @@ jobs:
         with: { distribution: temurin, java-version: '17' }
       - uses: gradle/actions/setup-gradle@v4
         with: { gradle-version: '8.7' }
-      - name: Imza anahtari (onbellekte saklanir)
-        uses: actions/cache@v4
-        with:
-          path: ~/.android/debug.keystore
-          key: bt-debug-keystore-v1
       - name: Derle
         working-directory: android
         run: gradle assembleDebug --no-daemon
       - name: APK kontrol
         run: |
           BT=$(ls -d $ANDROID_HOME/build-tools/* | sort -V | tail -1)
-          $BT/apksigner verify --verbose --print-certs android/app/build/outputs/apk/debug/app-debug.apk | head -8
+          $BT/apksigner verify --print-certs android/app/build/outputs/apk/debug/app-debug.apk | grep -i 'SHA-256'
           $BT/aapt2 dump badging android/app/build/outputs/apk/debug/app-debug.apk | grep -E "package|sdkVersion|targetSdk|native-code|uses-permission" | head
       - name: Yayinla
         env: { GH_TOKEN: '${{ github.token }}' }
