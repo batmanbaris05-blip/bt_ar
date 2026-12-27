@@ -656,13 +656,11 @@ public class ArActivity extends Activity implements SensorEventListener {
         @Override protected void onDraw(Canvas c) {
             if (phase == RESULT) { values(c); return; }
             if (phase != CAMERA) {
-                // şerit metre: çizgiyi uzatırken uzunluk, yürürken gidilen ve toplam
+                // şerit metre: yalnız çizgiyi çekerken ve bıraktıktan sonra (yürürken yazmaz)
                 String meter = null; Locale tr = new Locale("tr", "TR");
                 if (phase == DRAG) {
                     meter = String.format(tr, "%.1f m", dragLen);
                 } else if (phase == DRAWN) meter = String.format(tr, "Hat boyu %.1f m", laneLen);
-                else if (phase == SCAN && laneState == WALK && !lost && lineOk)
-                    meter = String.format(tr, "%.1f / %.1f m", Math.max(0, Math.min(curS, laneLen)), laneLen);
                 if (meter != null) {
                     float d = getResources().getDisplayMetrics().density;
                     p.setStyle(Paint.Style.FILL); p.setTextAlign(Paint.Align.CENTER); p.setTypeface(Ui.font(getContext(), true));
