@@ -172,7 +172,7 @@ public class ArActivity extends Activity implements SensorEventListener {
         camBar = new LinearLayout(this); camBar.setGravity(Gravity.CENTER);
         TextView anaBtn = Ui.pillText(this, "Analiz", Ui.GOLD, 0xFF04181B, 0);
         TextView newBtn = Ui.pillText(this, "Yeni tarama", Ui.DARK, Ui.GOLD, Ui.GOLD);
-        LinearLayout.LayoutParams cl = new LinearLayout.LayoutParams(-2, -2); cl.setMargins(dp(6), 0, dp(6), dp(18));
+        LinearLayout.LayoutParams cl = new LinearLayout.LayoutParams(-2, -2); cl.setMargins(dp(3), 0, dp(3), dp(18));
         driftBtn = Ui.pillText(this, "Kayma testi", Ui.DARK, Color.WHITE, Ui.GOLD);
         camBar.addView(anaBtn, cl); camBar.addView(driftBtn, cl); camBar.addView(newBtn, cl);
         driftBtn.setOnClickListener(v -> driftCheck());
