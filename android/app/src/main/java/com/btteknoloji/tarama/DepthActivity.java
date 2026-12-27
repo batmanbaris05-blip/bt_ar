@@ -27,6 +27,7 @@ public class DepthActivity extends Activity implements SensorEventListener {
 
     private SensorManager sm;
     private Sensor mag, rot;
+    private final MagReader reader = new MagReader();
     private final float[] matrix = new float[9];
     private boolean haveRot;
     private final Handler ui = new Handler();
@@ -41,7 +42,7 @@ public class DepthActivity extends Activity implements SensorEventListener {
         super.onCreate(b);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         sm = (SensorManager) getSystemService(SENSOR_SERVICE);
-        mag = sm.getDefaultSensor(Sensor.TYPE_MAGNETIC_FIELD);
+        mag = MagReader.sensor(sm);
         rot = sm.getDefaultSensor(Sensor.TYPE_GAME_ROTATION_VECTOR);      // pusulasız yön: mıknatıstan etkilenmez
         LinearLayout v = new LinearLayout(this);
         v.setOrientation(LinearLayout.VERTICAL);
@@ -81,8 +82,9 @@ public class DepthActivity extends Activity implements SensorEventListener {
 
     private void press() {
         if (busy) return;
-        if (step >= 4) { step = 0; noise = 0; result.setText(""); show(); return; }
+        if (step >= 4) { reader.release(); step = 0; noise = 0; result.setText(""); show(); return; }
         busy = true;
+        reader.freeze();                  // dört okuma aynı düzeltmeyle yapılır
         go.setText("Sabit tutun…");
         // düğmeye basarken oluşan sarsıntı okumaya girmesin diye 1 sn beklenir
         ui.postDelayed(() -> { samples.clear(); ui.postDelayed(this::finishStep, 2500); }, 1000);
@@ -141,9 +143,9 @@ public class DepthActivity extends Activity implements SensorEventListener {
             return;
         }
         if (!haveRot) return;
-        float t = (float) Math.sqrt(e.values[0] * e.values[0] + e.values[1] * e.values[1] + e.values[2] * e.values[2]);
+        float t = reader.read(e);
         float[] w = new float[3];                 // telefon eksenlerinden sabit (dünya) eksenlerine
-        for (int k = 0; k < 3; k++) w[k] = matrix[3 * k] * e.values[0] + matrix[3 * k + 1] * e.values[1] + matrix[3 * k + 2] * e.values[2];
+        for (int k = 0; k < 3; k++) w[k] = matrix[3 * k] * reader.v[0] + matrix[3 * k + 1] * reader.v[1] + matrix[3 * k + 2] * reader.v[2];
         samples.add(w);
         if (samples.size() > 400) samples.remove(0);
         live.setText(String.format(java.util.Locale.US, "%.1f µT", t));

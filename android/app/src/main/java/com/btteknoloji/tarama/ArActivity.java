@@ -65,6 +65,7 @@ public class ArActivity extends Activity implements SensorEventListener {
     volatile float smooth, base = Float.NaN, noise = 0; volatile boolean has; volatile long lastRead;
     boolean refCollecting; final ArrayList<Float> refList = new ArrayList<>(); long refT0, refShowUntil;
     long lastTick, lastSample; final MagFilter filt = new MagFilter(15, 0.12f);
+    final MagReader reader = new MagReader();
     final MagFilter recFilt = new MagFilter(5, 0.5f);      // kayıt için: az gecikme, sinyal yol boyunca yayılmaz
     TextToSpeech tts; boolean ttsOk;
     VoiceCommands voice; boolean voiceWanted = true;
@@ -96,7 +97,7 @@ public class ArActivity extends Activity implements SensorEventListener {
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         guideOn = getPreferences(MODE_PRIVATE).getBoolean("rehber", true);
         sm = (SensorManager) getSystemService(SENSOR_SERVICE);
-        mag = sm.getDefaultSensor(Sensor.TYPE_MAGNETIC_FIELD);
+        mag = MagReader.sensor(sm);
         tts = new TextToSpeech(this, st -> {
             if (st == TextToSpeech.SUCCESS) { ttsOk = tts.setLanguage(TR) >= TextToSpeech.LANG_AVAILABLE; tts.setSpeechRate(0.9f); }
         });
@@ -245,7 +246,7 @@ public class ArActivity extends Activity implements SensorEventListener {
     }
     void resetWarm() { ready = false; warm = 0; warmT = 0; warmStart = 0; }
     void retake() { if (phase >= SCAN) return; phase = CAMERA; }
-    void newScan() { resetWarm(); data = null; bSum = null; bCnt = null; lane = 0; laneState = WAIT_CAL; paused = false; phase = CAMERA; }
+    void newScan() { reader.release(); calibrated = false; base = Float.NaN; resetWarm(); data = null; bSum = null; bCnt = null; lane = 0; laneState = WAIT_CAL; paused = false; phase = CAMERA; }
 
     // =================================================================== ARCore ayar modları (takip yüzdesini canlı karşılaştırmak için)
     static final String[] MODES = {"varsayılan", "odak otomatik", "derinlik kapalı", "görüntü sabitleme (EIS)", "odak otomatik + derinlik kapalı", "sade (ARCore varsayılanı)"};
@@ -388,6 +389,7 @@ public class ArActivity extends Activity implements SensorEventListener {
     void startRef() {
         if (refCollecting) return;
         if (mag == null || !has || SystemClock.elapsedRealtime() - lastRead > 1000) { toast("Manyetik sensör verisi yok"); return; }
+        reader.freeze();            // kalibrasyondan itibaren telefonun düzeltmesi değişmez
         synchronized (refList) { refList.clear(); }
         refT0 = SystemClock.elapsedRealtime(); refCollecting = true;
         if (phase == SCAN && laneState != WALK) laneState = CAL;
@@ -480,7 +482,7 @@ public class ArActivity extends Activity implements SensorEventListener {
 
     // =================================================================== sensörler
     @Override public void onSensorChanged(SensorEvent e) {
-        float t = (float) Math.sqrt(e.values[0] * e.values[0] + e.values[1] * e.values[1] + e.values[2] * e.values[2]);
+        float t = reader.read(e);
         long now = SystemClock.elapsedRealtime();
         lastRead = now;
         smooth = filt.add(t); has = true;

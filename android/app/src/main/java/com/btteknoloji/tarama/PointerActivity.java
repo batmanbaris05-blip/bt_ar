@@ -30,7 +30,7 @@ public class PointerActivity extends Activity implements SensorEventListener {
         super.onCreate(b);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         sm = (SensorManager) getSystemService(SENSOR_SERVICE);
-        mag = sm.getDefaultSensor(Sensor.TYPE_MAGNETIC_FIELD);
+        mag = MagReader.sensor(sm);
 
         LinearLayout root = new LinearLayout(this); root.setOrientation(LinearLayout.VERTICAL);
         root.setPadding(dp(16), dp(30), dp(16), dp(18));
@@ -133,6 +133,7 @@ public class PointerActivity extends Activity implements SensorEventListener {
 
     void startRef() {
         if (!alive()) { Toast.makeText(this, "Manyetik sensör verisi yok", Toast.LENGTH_SHORT).show(); return; }
+        reader.freeze();
         synchronized (ref) { ref.clear(); }
         refT0 = SystemClock.elapsedRealtime(); collecting = true; refStep = -1; refDoneAt = 0;
     }
@@ -187,11 +188,12 @@ public class PointerActivity extends Activity implements SensorEventListener {
         h.postDelayed(this, 50);
     }};
 
+    final MagReader reader = new MagReader();
     @Override public void onSensorChanged(SensorEvent e) {
         if (e.sensor.getType() == Sensor.TYPE_ACCELEROMETER) {
             for (int k = 0; k < 3; k++) grav[k] = grav[k] * 0.9f + e.values[k] * 0.1f; gOk = true; return;
         }
-        float t = (float) Math.sqrt(e.values[0] * e.values[0] + e.values[1] * e.values[1] + e.values[2] * e.values[2]);
+        float t = reader.read(e);
         lastRead = SystemClock.elapsedRealtime();
         smooth = filt.add(t); has = true;
         if (collecting) synchronized (ref) { ref.add(smooth); }
