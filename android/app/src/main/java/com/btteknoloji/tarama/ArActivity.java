@@ -655,6 +655,21 @@ public class ArActivity extends Activity implements SensorEventListener {
         @Override protected void onDraw(Canvas c) {
             if (phase == RESULT) { values(c); return; }
             if (phase != CAMERA) {
+                // şerit metre: çizgiyi uzatırken uzunluk, yürürken gidilen ve toplam
+                String meter = null; Locale tr = new Locale("tr", "TR");
+                if (phase == DRAG) {
+                    float len; synchronized (O) { len = (float) Math.hypot(P1[0] - P0[0], P1[2] - P0[2]); }
+                    meter = String.format(tr, "%.1f m", len);
+                } else if (phase == DRAWN) meter = String.format(tr, "Hat boyu %.1f m", laneLen);
+                else if (phase == SCAN && laneState == WALK && !lost && lineOk)
+                    meter = String.format(tr, "%.1f / %.1f m", Math.max(0, Math.min(curS, laneLen)), laneLen);
+                if (meter != null) {
+                    float d = getResources().getDisplayMetrics().density;
+                    p.setStyle(Paint.Style.FILL); p.setTextAlign(Paint.Align.CENTER); p.setTypeface(Ui.font(getContext(), true));
+                    p.setColor(Color.WHITE); p.setTextSize((phase == DRAG ? 40 : 24) * d); p.setShadowLayer(5 * d, 0, 0, Color.BLACK);
+                    c.drawText(meter, getWidth() / 2f, getHeight() * 0.27f, p);
+                    p.clearShadowLayer();
+                }
                 if ((lost || !lineOk) && phase != RESULT) {      // çizgiler neden kayboldu belli olsun
                     float d = getResources().getDisplayMetrics().density;
                     p.setStyle(Paint.Style.FILL); p.setTextAlign(Paint.Align.CENTER); p.setTypeface(Ui.font(getContext(), true));
