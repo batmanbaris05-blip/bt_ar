@@ -44,11 +44,6 @@ public class SettingsSheet extends Dialog {
         LinearLayout.LayoutParams pl = new LinearLayout.LayoutParams(-1, dp(150)); pl.setMargins(0, dp(14), 0, dp(6));
         v.addView(prev, pl);
 
-        load(c);
-        v.addView(stepper("HASSASİYET (1-10)", () -> ScanData.sens + (ScanData.sens == 5 ? " · normal" : ""),
-                () -> { ScanData.sens = Math.max(1, ScanData.sens - 1); save(c); }, () -> { ScanData.sens = Math.min(10, ScanData.sens + 1); save(c); }));
-        v.addView(stepper("DERİNLİK (2D ve 3D kabartma)", () -> ScanData.depth == 0 ? "Düz" : String.valueOf(ScanData.depth),
-                () -> { ScanData.depth = Math.max(0, ScanData.depth - 1); save(c); }, () -> { ScanData.depth = Math.min(10, ScanData.depth + 1); save(c); }));
         v.addView(stepper("HAT SAYISI", () -> n + " hat", () -> n = Math.max(2, n - 1), () -> n = Math.min(10, n + 1)));
         v.addView(stepper("HAT ARALIĞI", () -> Math.round(sp * 100) + " cm", () -> sp = Math.max(0.25f, sp - 0.25f), () -> sp = Math.min(1f, sp + 0.25f)));
         v.addView(stepper("HAT UZUNLUĞU", () -> String.format(TR, "%.0f m", len), () -> len = Math.max(1, len - 1), () -> len = Math.min(30, len + 1)));
@@ -66,6 +61,34 @@ public class SettingsSheet extends Dialog {
         go.setOnClickListener(x -> { dismiss(); done.on(n, sp, len, step, guide, beep); });
 
         setContentView(sv);
+        Window w = getWindow();
+        if (w != null) {
+            w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            w.setLayout(c.getResources().getDisplayMetrics().widthPixels - dp(24), ViewGroup.LayoutParams.WRAP_CONTENT);
+        }
+    }
+
+    /** Ana menüdeki AYARLAR penceresi: hassasiyet ve derinlik */
+    static void showGeneral(Context ctx) { new SettingsSheet(ctx).show(); }
+    private SettingsSheet(Context ctx) {
+        super(ctx); c = ctx; load(c);
+        requestWindowFeature(Window.FEATURE_NO_TITLE);
+        LinearLayout v = new LinearLayout(c); v.setOrientation(LinearLayout.VERTICAL);
+        v.setPadding(dp(20), dp(18), dp(20), dp(20));
+        GradientDrawable bg = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[]{0xFF0D2A2E, 0xFF030D10});
+        bg.setCornerRadius(dp(26)); bg.setStroke(dp(1), 0x6600E5C8);
+        v.setBackground(bg);
+        v.addView(Ui.text(c, "Ayarlar", 24, Color.WHITE, true));
+        v.addView(stepper("HASSASİYET (1-10)", () -> ScanData.sens + (ScanData.sens == 5 ? " · normal" : ""),
+                () -> { ScanData.sens = Math.max(1, ScanData.sens - 1); save(c); }, () -> { ScanData.sens = Math.min(10, ScanData.sens + 1); save(c); }));
+        v.addView(stepper("DERİNLİK (2D ve 3D)", () -> ScanData.depth == 0 ? "Düz" : String.valueOf(ScanData.depth),
+                () -> { ScanData.depth = Math.max(0, ScanData.depth - 1); save(c); }, () -> { ScanData.depth = Math.min(10, ScanData.depth + 1); save(c); }));
+        TextView ok = Ui.pillText(c, "TAMAM", Ui.GOLD, 0xFF04181B, 0); ok.setTextSize(20);
+        ok.setPadding(0, dp(14), 0, dp(14));
+        LinearLayout.LayoutParams ol = new LinearLayout.LayoutParams(-1, -2); ol.topMargin = dp(18);
+        v.addView(ok, ol);
+        ok.setOnClickListener(x -> dismiss());
+        ScrollView sv = new ScrollView(c); sv.addView(v); setContentView(sv);
         Window w = getWindow();
         if (w != null) {
             w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
@@ -95,8 +118,8 @@ public class SettingsSheet extends Dialog {
         r.addView(t, new LinearLayout.LayoutParams(0, -2, 1f));
         TextView m = circle("−"), p = circle("+");
         r.addView(m); LinearLayout.LayoutParams pp = new LinearLayout.LayoutParams(dp(50), dp(50)); pp.leftMargin = dp(10); r.addView(p, pp);
-        m.setOnClickListener(x -> { minus.run(); tv.setText(val.get()); prev.invalidate(); });
-        p.setOnClickListener(x -> { plus.run(); tv.setText(val.get()); prev.invalidate(); });
+        m.setOnClickListener(x -> { minus.run(); tv.setText(val.get()); if (prev != null) prev.invalidate(); });
+        p.setOnClickListener(x -> { plus.run(); tv.setText(val.get()); if (prev != null) prev.invalidate(); });
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2); lp.topMargin = dp(8); r.setLayoutParams(lp);
         return r;
     }

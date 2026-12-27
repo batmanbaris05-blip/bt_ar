@@ -27,6 +27,9 @@ public class MainActivity extends Activity {
         root.addView(big("TARAMA", ArActivity.class));
         root.addView(big("POINTER", PointerActivity.class));
         root.addView(big("KAYITLAR", RecordsActivity.class));
+        View set = big("AYARLAR", null);
+        set.setOnClickListener(v -> SettingsSheet.showGeneral(this));
+        root.addView(set);
         root.addView(new View(this), new LinearLayout.LayoutParams(-1, 0, 0.7f));
         String ver = "";
         try { ver = getPackageManager().getPackageInfo(getPackageName(), 0).versionName; } catch (Exception ignored) {}
@@ -51,8 +54,8 @@ public class MainActivity extends Activity {
         box.setBackground(g);
         TextView a = Ui.text(this, title, 24, 0xFFEBFFFC, true); a.setGravity(Gravity.CENTER);
         box.addView(a);
-        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, Ui.dp(this, 84));
-        p.setMargins(0, 0, 0, Ui.dp(this, 16)); box.setLayoutParams(p);
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, Ui.dp(this, 70));
+        p.setMargins(0, 0, 0, Ui.dp(this, 12)); box.setLayoutParams(p);
         box.setClickable(true);
         box.setOnClickListener(v -> startActivity(new Intent(this, cls)));
         return box;
