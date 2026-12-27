@@ -91,6 +91,8 @@ public class ArActivity extends Activity implements SensorEventListener {
     boolean checking;                            // kayma kontrolü ölçümü sürüyor
     float scanH = Float.NaN; long lastHWarn;     // taramanın yürüme yüksekliği
     TextView driftBtn;
+    volatile java.util.List<float[]> targets;    // tarama sonucu hedefler (AnalysisPanel.anomalies)
+    volatile int selTarget; boolean arrived;
     volatile float[][] bSum; volatile int[][] bCnt;      // canlı renkler için 10 cm'lik kutular
     long lastWarn;
     volatile boolean onRing; long ringSince;      // telefon başlangıç halkasının tam üstünde mi
@@ -256,7 +258,7 @@ public class ArActivity extends Activity implements SensorEventListener {
     }
     void resetWarm() { ready = false; warm = 0; warmT = 0; warmStart = 0; }
     void retake() { if (phase >= SCAN) return; phase = CAMERA; }
-    void newScan() { armed = false; refCollecting = false; checking = false; if (refView != null) refView.setVisibility(View.GONE); refPos = null; scanH = Float.NaN; reader.release(); calibrated = false; base = Float.NaN; resetWarm(); data = null; bSum = null; bCnt = null; lane = 0; laneState = WAIT_CAL; paused = false; phase = CAMERA; }
+    void newScan() { targets = null; selTarget = 0; armed = false; refCollecting = false; checking = false; if (refView != null) refView.setVisibility(View.GONE); refPos = null; scanH = Float.NaN; reader.release(); calibrated = false; base = Float.NaN; resetWarm(); data = null; bSum = null; bCnt = null; lane = 0; laneState = WAIT_CAL; paused = false; phase = CAMERA; }
 
     // =================================================================== ARCore ayar modları (takip yüzdesini canlı karşılaştırmak için)
     static final String[] MODES = {"varsayılan", "odak otomatik", "derinlik kapalı", "görüntü sabitleme (EIS)", "odak otomatik + derinlik kapalı", "sade (ARCore varsayılanı)"};
@@ -389,12 +391,14 @@ public class ArActivity extends Activity implements SensorEventListener {
         Beeper.tone(1320, 250);
         say("Tarama bitti");
         panel.setData(data, null);          // ekran kamerada kalır; "Analiz" ile ayrıntı ve Kaydet açılır
+        targets = panel.anomalies(); selTarget = 0; arrived = false;
         snapReq = true;
     }
     void setSens(int v) {
         ScanData.sens = Math.max(1, Math.min(10, v));
         sensTxt.setText("Hassasiyet " + ScanData.sens);
         SettingsSheet.save(this);
+        if (phase == RESULT && data != null && panel != null) targets = panel.anomalies();
     }
     void showPanel() { if (data != null && data.grid != null) { panel.redraw(); panel.setVisibility(View.VISIBLE); } }
     @Override public void onBackPressed() { if (panel.getVisibility() == View.VISIBLE) panel.setVisibility(View.GONE); else super.onBackPressed(); }
@@ -596,7 +600,49 @@ public class ArActivity extends Activity implements SensorEventListener {
                 boolean light = Color.red(col) * 0.3f + Color.green(col) * 0.6f + Color.blue(col) * 0.1f > 130;
                 p.setColor(light ? 0xFF04181B : Color.WHITE); c.drawText(t, x, y + 4 * d * k, p);
             }
+            guide(c, m);
         }
+        /** Hedefleri yerde işaretler; seçili hedefe telefonun baktığı yöne göre yol tarif eder */
+        void guide(Canvas c, float[] m) {
+            java.util.List<float[]> list = targets; if (list == null || list.isEmpty()) return;
+            float d = getResources().getDisplayMetrics().density, w = getWidth(), h = getHeight();
+            int sel = selTarget % list.size();
+            float[] in = new float[4], out = new float[4];
+            float tx = 0, tz = 0;
+            for (int i = 0; i < list.size(); i++) {
+                float[] q = list.get(i);
+                synchronized (O) { in[0] = O[0] + Rv[0] * q[5] + D[0] * q[6]; in[1] = O[1] + 0.01f; in[2] = O[2] + Rv[2] * q[5] + D[2] * q[6]; }
+                in[3] = 1;
+                if (i == sel) { tx = in[0]; tz = in[2]; }
+                android.opengl.Matrix.multiplyMV(out, 0, m, 0, in, 0);
+                if (out[3] <= 0.2f) continue;
+                float x = (out[0] / out[3] + 1) / 2 * w, y = (1 - out[1] / out[3]) / 2 * h;
+                p.setStyle(Paint.Style.STROKE); p.setStrokeWidth((i == sel ? 5 : 2) * d); p.setColor(i == sel ? Ui.GOLD : Color.WHITE);
+                c.drawCircle(x, y, (i == sel ? 24 : 16) * d, p);
+                p.setStyle(Paint.Style.FILL); p.setColor(Color.WHITE); p.setTextSize(18 * d);
+                p.setShadowLayer(4 * d, 0, 0, Color.BLACK); c.drawText(String.valueOf(i + 1), x, y - 30 * d, p); p.clearShadowLayer();
+            }
+            float px, pz, fx, fz;
+            synchronized (camP) { px = camP[0]; pz = camP[2]; fx = camF[0]; fz = camF[2]; }
+            float dx = tx - px, dz = tz - pz, ahead = dx * fx + dz * fz, right = -dx * fz + dz * fx, dist = (float) Math.hypot(dx, dz);
+            String go;
+            if (dist <= 0.12f) {
+                go = "TAM BURASI";
+                if (!arrived) { arrived = true; Beeper.tone(1500, 250); vib(150); say("Tam burası"); }
+            } else {
+                if (dist > 0.3f) arrived = false;
+                go = "";
+                if (Math.abs(ahead) >= 0.08f) go = far(Math.abs(ahead)) + (ahead > 0 ? " ileri" : " geri");
+                if (Math.abs(right) >= 0.08f) go += (go.isEmpty() ? "" : " · ") + far(Math.abs(right)) + (right > 0 ? " sağa" : " sola");
+                if (go.isEmpty()) go = "Çok yakın: " + far(dist);
+            }
+            p.setStyle(Paint.Style.FILL); p.setShadowLayer(5 * d, 0, 0, Color.BLACK);
+            p.setColor(dist <= 0.12f ? Ui.GREEN : Color.WHITE); p.setTextSize(24 * d); c.drawText(go, w / 2, h * 0.24f, p);
+            p.setColor(Ui.GOLD); p.setTextSize(14 * d);
+            c.drawText("Hedef " + (sel + 1) + "/" + list.size() + (list.get(sel)[7] > 0 ? "" : " (kaba)") + (list.size() > 1 ? " · ekrana dokun: sıradaki" : ""), w / 2, h * 0.24f + 24 * d, p);
+            p.clearShadowLayer();
+        }
+        String far(float m) { return m < 1 ? Math.round(m * 20) * 5 + " cm" : String.format(new Locale("tr", "TR"), "%.1f m", m); }
         @Override protected void onDraw(Canvas c) {
             if (phase == RESULT) { values(c); return; }
             if (phase != CAMERA) {
@@ -642,6 +688,7 @@ public class ArActivity extends Activity implements SensorEventListener {
     void installTouch(View v) {
         v.setOnTouchListener((vv, e) -> {
             int a = e.getActionMasked(); float x = e.getX(), y = e.getY();
+            if (phase == RESULT && a == MotionEvent.ACTION_DOWN) { selTarget++; arrived = false; return true; }
             if (phase == CAMERA || phase == DRAG) {
                 int k = a == MotionEvent.ACTION_DOWN ? 1 : a == MotionEvent.ACTION_MOVE ? 2 : (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) ? 3 : 0;
                 if (k > 0) touches.add(new float[]{k, x, y});
