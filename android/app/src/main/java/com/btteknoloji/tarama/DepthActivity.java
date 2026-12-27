@@ -1,0 +1,136 @@
+package com.btteknoloji.tarama;
+
+import android.app.Activity;
+import android.graphics.Color;
+import android.hardware.Sensor;
+import android.hardware.SensorEvent;
+import android.hardware.SensorEventListener;
+import android.hardware.SensorManager;
+import android.os.Bundle;
+import android.os.Handler;
+import android.view.Gravity;
+import android.view.WindowManager;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+
+/** Derinlik ölçümü: temiz zeminde alçak+yüksek, sonra bulunan noktada alçak+yüksek okuma. */
+public class DepthActivity extends Activity implements SensorEventListener {
+    static final float LOW = 0.10f, HIGH = 0.40f;      // telefonun yerden yüksekliği (m)
+    static final String[] STEPS = {
+            "1/4  Temiz zeminde, yerden 10 cm",
+            "2/4  Aynı yerde, yerden 40 cm",
+            "3/4  Bulunan noktada, yerden 10 cm",
+            "4/4  Aynı noktada, yerden 40 cm"};
+
+    private SensorManager sm;
+    private Sensor mag;
+    private final Handler ui = new Handler();
+    private final ArrayList<Float> samples = new ArrayList<>();
+    private final float[] value = new float[4];
+    private float noise;
+    private int step;
+    private boolean busy;
+    private TextView title, live, result, go;
+
+    @Override protected void onCreate(Bundle b) {
+        super.onCreate(b);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        sm = (SensorManager) getSystemService(SENSOR_SERVICE);
+        mag = sm.getDefaultSensor(Sensor.TYPE_MAGNETIC_FIELD);
+        LinearLayout v = new LinearLayout(this);
+        v.setOrientation(LinearLayout.VERTICAL);
+        v.setGravity(Gravity.CENTER_HORIZONTAL);
+        v.setBackgroundColor(0xFF030D10);
+        v.setPadding(Ui.dp(this, 24), Ui.dp(this, 48), Ui.dp(this, 24), Ui.dp(this, 24));
+        v.addView(center("DERİNLİK", 30, Color.WHITE, true));
+        v.addView(center("Telefonu düz ve hep aynı yöne tutun. Üstünüzdeki anahtar gibi metalleri uzaklaştırın.", 15, 0xFFA3BFBC, false));
+        title = center("", 22, Ui.GOLD, true);
+        title.setPadding(0, Ui.dp(this, 36), 0, Ui.dp(this, 12));
+        v.addView(title);
+        live = center("", 40, Color.WHITE, true);
+        v.addView(live);
+        result = center("", 20, Color.WHITE, true);
+        result.setPadding(0, Ui.dp(this, 20), 0, 0);
+        v.addView(result, new LinearLayout.LayoutParams(-1, 0, 1f));
+        go = Ui.pillText(this, "", Ui.GOLD, 0xFF04181B, 0);
+        go.setTextSize(20);
+        go.setPadding(0, Ui.dp(this, 16), 0, Ui.dp(this, 16));
+        go.setOnClickListener(x -> press());
+        v.addView(go, new LinearLayout.LayoutParams(-1, -2));
+        setContentView(v);
+        show();
+        if (mag == null) { title.setText("Bu telefonda manyetik sensör yok"); go.setEnabled(false); }
+    }
+
+    private TextView center(String s, int size, int color, boolean bold) {
+        TextView t = Ui.text(this, s, size, color, bold);
+        t.setGravity(Gravity.CENTER);
+        return t;
+    }
+
+    private void show() {
+        title.setText(step < 4 ? STEPS[step] : "Sonuç");
+        go.setText(step < 4 ? "ÖLÇ" : "YENİDEN");
+    }
+
+    private void press() {
+        if (busy) return;
+        if (step >= 4) { step = 0; noise = 0; result.setText(""); show(); return; }
+        busy = true;
+        go.setText("Sabit tutun…");
+        // düğmeye basarken oluşan sarsıntı okumaya girmesin diye 1 sn beklenir
+        ui.postDelayed(() -> { samples.clear(); ui.postDelayed(this::finishStep, 2500); }, 1000);
+    }
+
+    private void finishStep() {
+        busy = false;
+        if (samples.size() < 20) { show(); result.setText("Sensör okunamadı, tekrar deneyin"); return; }
+        float[] a = new float[samples.size()];
+        for (int i = 0; i < a.length; i++) a[i] = samples.get(i);
+        Arrays.sort(a);
+        float median = a[a.length / 2], spread = (a[a.length * 9 / 10] - a[a.length / 10]) / 2;
+        if (spread > 1.5f) { show(); result.setText("Telefon oynadı, aynı adımı tekrar ölçün"); Beeper.tone(400, 200); return; }
+        value[step] = median;
+        noise = Math.max(noise, spread);
+        Beeper.tone(1200, 150);
+        step++;
+        result.setText("");
+        if (step == 4) finishAll();
+        show();
+    }
+
+    private void finishAll() {
+        float low = value[2] - value[0], high = value[3] - value[1];
+        double err = Math.max(0.3, noise);
+        double[] d = DepthCalc.depth(low, high, LOW, HIGH - LOW, err);
+        String signal = String.format(java.util.Locale.US, "Sinyal: altta %+.1f · üstte %+.1f µT", low, high);
+        result.setText(d == null
+                ? "Derinlik söylenemiyor: sinyal zayıf ya da tutarsız.\n\n" + signal
+                : "Yaklaşık " + Math.round(d[0] * 100) + " cm\n(" + Math.round(d[1] * 100) + " – " + Math.round(d[2] * 100) + " cm arası)\n\n"
+                + signal + "\n\nKüçük demir parçası için tahmindir; büyük cisimde yanılır.");
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        if (mag != null) sm.registerListener(this, mag, SensorManager.SENSOR_DELAY_GAME);
+    }
+
+    @Override protected void onPause() {
+        super.onPause();
+        sm.unregisterListener(this);
+        ui.removeCallbacksAndMessages(null);
+        if (busy) { busy = false; show(); }
+    }
+
+    @Override public void onSensorChanged(SensorEvent e) {
+        float t = (float) Math.sqrt(e.values[0] * e.values[0] + e.values[1] * e.values[1] + e.values[2] * e.values[2]);
+        samples.add(t);
+        if (samples.size() > 400) samples.remove(0);
+        live.setText(String.format(java.util.Locale.US, "%.1f µT", t));
+    }
+
+    @Override public void onAccuracyChanged(Sensor s, int a) {}
+}
