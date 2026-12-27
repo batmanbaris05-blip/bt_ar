@@ -192,8 +192,7 @@ public class AnalysisPanel extends FrameLayout {
     void refresh() {
         if (d == null) return;
         pointBtn.setText(points ? "Görünüm: Nokta" : "Görünüm: Yayılım");
-        selTxt.setText(!hasSel() ? "Seçim: haritada kenarlardan tutup çekin"
-                : f("Seçim %.2f–%.2f m · en %d cm  ✕ kaldır", selA * d.length, selB * d.length, Math.round((selR - selL) * d.width() * 100)));
+        selLabel();
         ((SeekBar) row3d.getChildAt(1)).setProgress(Math.round((hasSel() && selD >= 0 ? selD : h3d) * 100));
         vH.setText(selH == 0 ? "Düz" : f("%+d%%", Math.round(selH * 100)));
         v3d.setText(f("%d%%", Math.round((hasSel() && selD >= 0 ? selD : h3d) * 100)));
@@ -209,6 +208,11 @@ public class AnalysisPanel extends FrameLayout {
         map2d.computeShape();
         shapeTxt.setText(shape <= 0 ? "" : (map2d.shapeArea < 0.0001f ? "Şekil boş" :
                 f("Güçlü sinyal yeri: en ≈ %d cm, boy ≈ %d cm", Math.round(map2d.shapeW * 100), Math.round(map2d.shapeL * 100)) + (map2d.edge ? "\nŞekil ölçüm kenarına ulaşıyor" : "")));
+    }
+
+    void selLabel() {
+        selTxt.setText(!hasSel() ? "Seçim: haritada kenarlardan tutup çekin"
+                : f("Seçim %.2f–%.2f m · en %d cm  ✕ kaldır", selA * d.length, selB * d.length, Math.round((selR - selL) * d.width() * 100)));
     }
 
     boolean inShape(float v) {
@@ -364,8 +368,8 @@ public class AnalysisPanel extends FrameLayout {
                     if ((grab & 4) != 0) selB = Math.min(1, Math.max(v, selA + minV));
                     if ((grab & 8) != 0) selA = Math.max(0, Math.min(v, selB - minV));
                 }
-                refresh();
-            } else if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) grab = 0;
+                selLabel(); invalidate();                  // sürüklerken hafif: resim parmak kalkınca yenilenir
+            } else if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) { grab = 0; refresh(); }
             return true;
         }
 
