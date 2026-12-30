@@ -30,6 +30,20 @@ public class VoiceCommands implements RecognitionListener {
     // teşhis: bu dinleme turunda ses geldi mi, yarım metin ne
     float loudest; boolean spoke; String partial = ""; String lastProblem = "";
     AudioManager am;
+    // tanıyıcının "tık" sesleri: sesli komut açıkken müzik kanalı kısık kalır, yalnız uygulama ses çıkarırken açılır
+    static VoiceCommands active; long soundUntil; int errorRun;
+    final Handler q = new Handler(Looper.getMainLooper());
+    final Runnable quiet = new Runnable() { @Override public void run() {
+        if (!on) return;
+        muteMusic(System.currentTimeMillis() >= soundUntil && !lis.isTalking());
+        q.postDelayed(this, 150);
+    } };
+    /** Uygulama bip çalacak ya da konuşacak: sesi aç. Ana iş parçacığında. */
+    public static void appSound(long ms) {
+        VoiceCommands c = active; if (c == null || !c.on) return;
+        c.soundUntil = Math.max(c.soundUntil, System.currentTimeMillis() + ms);
+        c.muteMusic(false);
+    }
 
     public VoiceCommands(Context c, Listener l) { ctx = c; lis = l; }
 
@@ -42,7 +56,8 @@ public class VoiceCommands implements RecognitionListener {
         am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
         muteSystem(true);   // tanıma başlarken çıkan "tık" sesleri sistem/bildirim kanalından gelir
         // önce normal tanıyıcı (Türkçe'de en güveniliri); internet yoksa cihaz içine geçilir
-        deviceFailed = false;
+        deviceFailed = false; errorRun = 0;
+        active = this; quiet.run();
         if (sr == null) create(false);
         lis.onStatus("Ses tanıma başlıyor…");
         listen();
@@ -69,7 +84,8 @@ public class VoiceCommands implements RecognitionListener {
         return found;
     }
     public void stop() {
-        on = false; h.removeCallbacksAndMessages(null);
+        on = false; h.removeCallbacksAndMessages(null); q.removeCallbacksAndMessages(null);
+        if (active == this) active = null;
         if (sr != null) { try { sr.cancel(); sr.destroy(); } catch (Exception ignored) {} sr = null; }
         muteSystem(false); muteMusic(false);
     }
@@ -96,15 +112,12 @@ public class VoiceCommands implements RecognitionListener {
         i.putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, ctx.getPackageName());
         i.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
         loudest = -100; spoke = false; partial = "";
-        // bazı telefonlar başlama sesini müzik kanalından çalar: başlarken kısa süre kıs (uygulama konuşmuyorsa)
-        if (!onDevice && !lis.isTalking()) muteMusic(true);
-        try { sr.startListening(i); } catch (Exception e) { muteMusic(false); again(1500); }
-        h.postDelayed(() -> muteMusic(false), 700);
+        try { sr.startListening(i); } catch (Exception e) { again(1500); }
     }
     void again(long ms) { h.removeCallbacksAndMessages(null); h.postDelayed(this::listen, ms); }
 
     @Override public void onResults(Bundle b) {
-        muteMusic(false);
+        errorRun = 0;
         ArrayList<String> r = b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
         boolean muted = System.currentTimeMillis() < mutedUntil || lis.isTalking();
         if (r != null && !r.isEmpty() && !muted) {
@@ -117,7 +130,6 @@ public class VoiceCommands implements RecognitionListener {
         again(250);
     }
     @Override public void onError(int e) {
-        muteMusic(false);
         // cihaz içi Türkçe yoksa normal tanıyıcıya geç
         if (onDevice && (e == 12 || e == 13 || e == SpeechRecognizer.ERROR_CLIENT)) { deviceFailed = true; create(false); again(500); return; }
         boolean network = e == SpeechRecognizer.ERROR_NETWORK || e == SpeechRecognizer.ERROR_NETWORK_TIMEOUT || e == SpeechRecognizer.ERROR_SERVER;
@@ -138,9 +150,11 @@ public class VoiceCommands implements RecognitionListener {
                     : e == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS ? "Google uygulamasının mikrofon izni kapalı (hata 9)"
                     : e == SpeechRecognizer.ERROR_AUDIO ? "Mikrofon başka yerde kullanılıyor (hata 3)"
                     : "Ses tanıma hatası " + e);
-        again(e == SpeechRecognizer.ERROR_RECOGNIZER_BUSY || e == SpeechRecognizer.ERROR_CLIENT ? 1200 : 300);
+        // sessizlik normaldir; gerçek hata üst üste gelirse giderek daha seyrek dene (en çok 8 sn)
+        if (e == SpeechRecognizer.ERROR_NO_MATCH || e == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) { errorRun = 0; again(300); }
+        else again(Math.min(8000, 1000L << Math.min(errorRun++, 3)));
     }
-    @Override public void onReadyForSpeech(Bundle b) { status(0); h.postDelayed(() -> muteMusic(false), 150); }
+    @Override public void onReadyForSpeech(Bundle b) { status(0); }
     @Override public void onBeginningOfSpeech() { spoke = true; }
     @Override public void onRmsChanged(float v) { loudest = Math.max(loudest, v); status(v); }
     /** "Dinliyorum" + ses seviyesi çubuğu + son sorun */

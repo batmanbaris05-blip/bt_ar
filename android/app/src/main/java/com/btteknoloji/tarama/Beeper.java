@@ -16,6 +16,7 @@ public final class Beeper {
 
     public static void tone(final float fr, final int ms) {
         if (!BUSY.compareAndSet(false, true)) return;
+        VoiceCommands.appSound(ms + 250);
         EX.execute(() -> {
             AudioTrack t = null;
             try {

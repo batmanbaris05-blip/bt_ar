@@ -754,6 +754,7 @@ public class ArActivity extends Activity implements SensorEventListener {
     void say(String t) {
         if (!guideOn || !ttsOk) return;
         if (voice != null) voice.muteFor(2500 + t.length() * 70L);
+        VoiceCommands.appSound(1500);
         tts.speak(t, TextToSpeech.QUEUE_ADD, null, "bt" + SystemClock.elapsedRealtime());
     }
     void vib(long ms) { Vibrator v = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE); if (v != null) v.vibrate(ms); }
