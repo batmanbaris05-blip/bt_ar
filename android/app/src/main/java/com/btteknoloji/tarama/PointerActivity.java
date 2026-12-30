@@ -39,12 +39,12 @@ public class PointerActivity extends Activity implements SensorEventListener {
         android.graphics.drawable.GradientDrawable ring = new android.graphics.drawable.GradientDrawable();
         ring.setShape(android.graphics.drawable.GradientDrawable.OVAL); ring.setColor(0xFF050810); logo.setBackground(ring);
         logo.setClipToOutline(true); logo.setOutlineProvider(ViewOutlineProvider.BACKGROUND);
-        LinearLayout.LayoutParams lg = new LinearLayout.LayoutParams(dp(84), dp(84)); lg.gravity = Gravity.CENTER_HORIZONTAL; lg.bottomMargin = dp(8);
+        LinearLayout.LayoutParams lg = new LinearLayout.LayoutParams(dp(56), dp(56)); lg.gravity = Gravity.CENTER_HORIZONTAL; lg.bottomMargin = dp(8);
         root.addView(logo, lg);
         FrameLayout top = new FrameLayout(this);
         Ui.RoundButton close = new Ui.RoundButton(this, Ui.RoundButton.CLOSE, 44);
         top.addView(close, new FrameLayout.LayoutParams(-2, -2, Gravity.START | Gravity.CENTER_VERTICAL));
-        top.addView(Ui.text(this, "Pointer", 24, Color.WHITE, true), new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
+        top.addView(Ui.text(this, "Canlı Tarama", 20, Color.WHITE, true), new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
         bMic = new Ui.RoundButton(this, Ui.RoundButton.MIC, 44);
         top.addView(bMic, new FrameLayout.LayoutParams(-2, -2, Gravity.END | Gravity.CENTER_VERTICAL));
         root.addView(top);
@@ -88,7 +88,7 @@ public class PointerActivity extends Activity implements SensorEventListener {
         voice = new VoiceCommands(this, new VoiceCommands.Listener() {
             public void onHeard(String t) { onVoice(t); }
             public boolean isTalking() { return false; }
-            public void onStatus(String s) { voiceInfo.setText("🎤 " + s); }
+            public void onStatus(String s) { voiceInfo.setText(s.contains("hata") ? "🎤 " + s : ""); }   // yalnız hata görünür
         });
         bMic.setOnClickListener(v -> {
             if (voice.isOn()) { voiceWanted = false; voice.stop(); bMic.setOff(true); voiceInfo.setText(""); return; }
@@ -128,7 +128,7 @@ public class PointerActivity extends Activity implements SensorEventListener {
 
     LinearLayout col(View b, String label) {
         LinearLayout c = new LinearLayout(this); c.setOrientation(LinearLayout.VERTICAL); c.setGravity(Gravity.CENTER_HORIZONTAL);
-        c.addView(b); TextView l = Ui.text(this, label, 13, Color.WHITE, true); l.setPadding(0, dp(4), 0, 0); c.addView(l); return c;
+        c.addView(b); TextView l = Ui.text(this, label, 13, Color.WHITE, true); l.setPadding(0, dp(4), 0, 0); l.setGravity(Gravity.CENTER); c.addView(l); return c;
     }
 
     void startRef() {
@@ -148,6 +148,7 @@ public class PointerActivity extends Activity implements SensorEventListener {
             if (n >= 10) {
                 base = s / n; noise = (float) Math.sqrt(Math.max(0, s2 / n - base * base)); shown = 0; peak = 0;
                 System.arraycopy(grav, 0, gRef, 0, 3); Beeper.tone(2200, 250); refDoneAt = now;
+                running = true;                              // ayar bitti: kendiliğinden başlar
             }
         }
         boolean ok = alive();

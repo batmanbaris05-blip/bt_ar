@@ -25,7 +25,7 @@ public class MainActivity extends Activity {
         root.addView(t);
         root.addView(new View(this), new LinearLayout.LayoutParams(-1, 0, 1f));
         root.addView(big("TARAMA", ArActivity.class));
-        root.addView(big("POINTER", PointerActivity.class));
+        root.addView(big("CANLI TARAMA", PointerActivity.class));
         root.addView(big("DERİNLİK", DepthActivity.class));
         root.addView(big("KAYITLAR", RecordsActivity.class));
         View set = big("AYARLAR", null);
