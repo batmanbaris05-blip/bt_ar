@@ -105,6 +105,7 @@ public class ScanData {
             offset[l] = laneOffset(pts[l]);
             for (int r = 0; r < rows; r++) grid[l][r] -= offset[l];
         }
+        if (mode != 0) for (float[] g : grid) for (int r = 0; r < rows; r++) g[r] = only(g[r]);   // ham ölçümler değişmez
         vmin = 0; vmax = 0; float pk = -1;
         for (int l = 0; l < nLanes; l++) for (int r = 0; r < rows; r++) {
             float v = grid[l][r];
@@ -115,6 +116,9 @@ public class ScanData {
 
     public float maxAbs() { return Math.max(Math.abs(vmin), Math.abs(vmax)); }
     public float peak() { return grid[peakLane][peakRow]; }
+    /** 0 = ikisi, 1 = boşluk (yalnız eksi), 2 = metal (yalnız artı); seçili moda uymayan sinyal zemin sayılır */
+    public static volatile int mode = 0;
+    public static float only(float v) { return mode == 1 ? Math.min(v, 0) : mode == 2 ? Math.max(v, 0) : v; }
     /** Hassasiyet 1..10 (5 = normal). Yükseldikçe küçük değişimler de renklenir. */
     public static volatile int sens = 5;
     /** 2D/3D kabartma miktarı 0..10 (yalnız görünüm, santim ölçmez) */
@@ -163,6 +167,7 @@ public class ScanData {
 
     /** Yeşil = normal, mavi = eksi, sarı/kırmızı = artı */
     public static int color(float v, float R) {
+        v = only(v);
         float t = Math.max(-1, Math.min(1, v / R));
         if (t < 0) {
             t = -t;

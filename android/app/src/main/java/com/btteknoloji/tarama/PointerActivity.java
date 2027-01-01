@@ -19,6 +19,7 @@ public class PointerActivity extends Activity implements SensorEventListener {
     final MagFilter filt = new MagFilter(15, 0.12f);
     Sensor acc; final float[] grav = new float[3], gRef = new float[3]; boolean gOk; long calmSince;
     float shown = 0, peak = 0;
+    ModeRow modeRow;
     boolean sound = true, collecting, running; long refT0, lastBeep, refDoneAt; int refStep;
     final java.util.ArrayList<Float> ref = new java.util.ArrayList<>();
     Gauge gauge; TextView hint; Ui.RoundButton bRef, bRun, bSound, bMic; TextView runLbl; VoiceCommands voice; TextView voiceInfo; boolean voiceWanted = true;
@@ -51,6 +52,8 @@ public class PointerActivity extends Activity implements SensorEventListener {
 
         gauge = new Gauge(this);
         root.addView(gauge, new LinearLayout.LayoutParams(-1, 0, 1f));
+        modeRow = new ModeRow(this, () -> peak = 0);
+        root.addView(modeRow);
         hint = Ui.text(this, "", 16, Color.WHITE, true); hint.setGravity(Gravity.CENTER); hint.setLines(2);
         root.addView(hint);
         voiceInfo = Ui.text(this, "", 14, Color.WHITE, false); voiceInfo.setGravity(Gravity.CENTER);
@@ -102,6 +105,8 @@ public class PointerActivity extends Activity implements SensorEventListener {
             requestPermissions(new String[]{android.Manifest.permission.RECORD_AUDIO}, 2);
     }
 
+    void setMode(int m) { ScanData.mode = m; peak = 0; modeRow.paint(); }
+
     void startVoice() {
         if (!VoiceCommands.available(this)) { bMic.setOff(true); return; }
         voice.start(); bMic.setOff(false);
@@ -117,7 +122,10 @@ public class PointerActivity extends Activity implements SensorEventListener {
             Toast.makeText(this, "🎤 Başlat", Toast.LENGTH_SHORT).show(); return;
         }
         if (ArActivity.word(t, "dur")) { running = false; Toast.makeText(this, "🎤 Dur", Toast.LENGTH_SHORT).show(); return; }
-        if (ArActivity.word(t, "referans", "sıfırla", "sifirla", "kalibr", "toprak", "zemin", "reset")) { c = "Referans"; startRef(); }
+        if (ArActivity.word(t, "boşluk", "bosluk")) { c = "Boşluk modu"; setMode(1); }
+        else if (ArActivity.word(t, "metal")) { c = "Metal modu"; setMode(2); }
+        else if (ArActivity.word(t, "normal")) { c = "Normal mod"; setMode(0); }
+        else if (ArActivity.word(t, "referans", "sıfırla", "sifirla", "kalibr", "toprak", "zemin", "reset")) { c = "Referans"; startRef(); }
         else if (ArActivity.word(t, "yüksek", "yuksek", "tepe")) { c = "En yüksek sıfırlandı"; peak = 0; }
         else if (ArActivity.word(t, "sessiz")) { c = "Sessiz"; sound = false; bSound.setOff(true); }
         else if (ArActivity.word(t, "ses") && ArActivity.word(t, "aç", "ac")) { c = "Ses açık"; sound = true; bSound.setOff(false); }
@@ -163,8 +171,10 @@ public class PointerActivity extends Activity implements SensorEventListener {
             } else calmSince = 0;
             shown = shown + (d - shown) * 0.25f;
         }
-        if (Math.abs(shown) > Math.abs(peak)) peak = shown;
-        gauge.ok = ok; gauge.ready = !Float.isNaN(base); gauge.value = shown; gauge.total = smooth; gauge.peak = peak;
+        // seçili moda uymayan sinyal yokmuş gibi gösterilir
+        float view = ScanData.only(shown);
+        if (Math.abs(view) > Math.abs(peak)) peak = view;
+        gauge.ok = ok; gauge.ready = !Float.isNaN(base); gauge.value = view; gauge.total = smooth; gauge.peak = peak;
         gauge.progress = collecting ? Math.min(1f, (now - refT0) / 3000f) : -1; gauge.noise = noise; gauge.running = running;
         gauge.done = refDoneAt > 0 && now - refDoneAt < 1800; gauge.base = base;
         gauge.invalidate();
@@ -174,16 +184,16 @@ public class PointerActivity extends Activity implements SensorEventListener {
                 : Float.isNaN(base) ? "Zemin ayarını yapın"
                 : !running ? "Zemin ayarı hazır · Başlat'a basın"
                 : tilted ? "Telefonu ayar yaptığınız açıda tutun"
-                : Math.abs(shown) < zero ? "Zemin normal" : shown > 0 ? "Artı sinyal" : "Eksi sinyal";
+                : Math.abs(view) < zero ? "Zemin normal" : ScanData.mode == 1 ? "Boşluk sinyali" : ScanData.mode == 2 ? "Metal sinyali" : view > 0 ? "Artı sinyal" : "Eksi sinyal";
         if (!t.contentEquals(hint.getText())) hint.setText(t);
         bRef.setFilled(collecting);
         bRun.setIcon(running ? Ui.RoundButton.PAUSE : Ui.RoundButton.PLAY); bRun.setFilled(running);
         String rl = running ? "Dur" : "Başlat"; if (!rl.contentEquals(runLbl.getText())) runLbl.setText(rl);
         // ses: sapma büyüdükçe hızlanan ve incelen bip
-        float a = Math.abs(shown);
+        float a = Math.abs(view);
         if (sound && running && gauge.ready && !collecting && a > thr && now - lastBeep > Math.max(80, 650 - a * 30)) {
             lastBeep = now;
-            if (shown > 0) Beeper.tone(1100 + Math.min(a, RANGE) * 110, 45);      // artı (kırmızı): ince, kısa
+            if (view > 0) Beeper.tone(1100 + Math.min(a, RANGE) * 110, 45);      // artı (kırmızı): ince, kısa
             else Beeper.tone(260 + Math.min(a, RANGE) * 18, 110);                 // eksi (mavi): kalın, uzun
         }
         h.postDelayed(this, 50);

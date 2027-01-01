@@ -65,6 +65,7 @@ public class AnalysisPanel extends FrameLayout {
         v.addView(tr);
         info = Ui.text(c, "", 18, Color.WHITE, true); info.setGravity(Gravity.CENTER);
         v.addView(info);
+        v.addView(new ModeRow(c, () -> { if (d != null) { d.build(); selLane = d.peakLane; redraw(); } }));
 
         // içerik
         FrameLayout content = new FrameLayout(c);
@@ -159,6 +160,7 @@ public class AnalysisPanel extends FrameLayout {
     int dp(float x) { return Ui.dp(ctx, x); }
 
     public void setData(ScanData data, Bitmap snap) {
+        if (data.grid != null) data.build();          // seçili moda göre
         d = data; snapshot = snap; selLane = d.peakLane; gain = 1f; shape = 0f; h2d = 0f; h3d = .6f;
         selA = 0; selB = 1; selL = 0; selR = 1;
         map2d.cache = null; map2d.zoom = 1; map2d.panX = map2d.panY = 0; map3d.zoom = 1;
@@ -197,7 +199,8 @@ public class AnalysisPanel extends FrameLayout {
         vShape.setText(shape <= 0 ? "Kapalı" : f("%d%%", Math.round(shape * 100)));
         info.setText(f("%.2f × %.2f m · %d ölçüm", d.length, d.width(), d.count));
         float pk = d.peak();
-        peakTxt.setText(f("En güçlü %s sinyal · %+.1f µT", pk < 0 ? "mavi" : "kırmızı", pk));
+        peakTxt.setText(ScanData.mode != 0 && Math.abs(pk) < 0.05f ? (ScanData.mode == 1 ? "Boşluk sinyali yok" : "Metal sinyali yok")
+                : f("En güçlü %s sinyal · %+.1f µT", pk < 0 ? "mavi" : "kırmızı", pk));
         laneSel.setText("Hat " + (selLane + 1) + " ▾");
         measured.setText(f("Ölçülen · %+.1f µT / %+.1f µT", d.vmin, d.vmax));
         map2d.cache = null; map2d.invalidate(); map3d.invalidate(); profile.invalidate();

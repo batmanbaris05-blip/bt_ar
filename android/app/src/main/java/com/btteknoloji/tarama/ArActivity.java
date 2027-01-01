@@ -169,6 +169,11 @@ public class ArActivity extends Activity implements SensorEventListener {
         less.setTextSize(20); more.setTextSize(20);
         LinearLayout.LayoutParams sl = new LinearLayout.LayoutParams(-2, -2); sl.setMargins(dp(4), 0, dp(4), dp(8));
         sensBar.addView(less, sl); sensBar.addView(sensTxt, sl); sensBar.addView(more, sl);
+        lower.addView(new ModeRow(this, () -> {
+            if (data == null || data.grid == null) return;
+            data.build();
+            if (phase == RESULT && panel != null) targets = panel.anomalies();
+        }));
         lower.addView(sensBar);
         less.setOnClickListener(v -> setSens(ScanData.sens - 1));
         more.setOnClickListener(v -> setSens(ScanData.sens + 1));
@@ -205,9 +210,9 @@ public class ArActivity extends Activity implements SensorEventListener {
         root.addView(lower, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
 
         panel = new AnalysisPanel(this, new AnalysisPanel.Listener() {
-            public void onBack() { panel.setVisibility(View.GONE); }
+            public void onBack() { panel.setVisibility(View.GONE); if (phase == RESULT && data != null) targets = panel.anomalies(); }
             public void onNew() { panel.setVisibility(View.GONE); newScan(); settings(); }
-            public void onShowCamera() { panel.setVisibility(View.GONE); }
+            public void onShowCamera() { panel.setVisibility(View.GONE); if (phase == RESULT && data != null) targets = panel.anomalies(); }
             public void onSave() { save(); }
         });
         panel.setVisibility(View.GONE);
@@ -562,7 +567,7 @@ public class ArActivity extends Activity implements SensorEventListener {
             data.add(lane, s, d, laneU[lane] + curOff, camH);   // derinlik hesabı gerçek telefon yüksekliğini kullanır
             int k = Math.min(bSum[lane].length - 1, (int) (s / 0.1f));
             bSum[lane][k] += d; bCnt[lane][k]++;
-            float a = Math.abs(d), thr = ScanData.scale(Math.max(2f, noise * 3), noise);   // hassasiyet bip eşiğini de değiştirir
+            float a = Math.abs(ScanData.only(d)), thr = ScanData.scale(Math.max(2f, noise * 3), noise);   // hassasiyet bip eşiğini de değiştirir
             if (beepOn && a > thr && now - lastTick > Math.max(90, 700 - a * 30)) { lastTick = now; Beeper.tone(600 + Math.min(a, 20) * 60, 55); }
         }
     }
