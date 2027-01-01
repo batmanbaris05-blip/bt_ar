@@ -249,12 +249,6 @@ public class PointerActivity extends Activity implements SensorEventListener {
                 p.setColor(Color.argb(Math.round(150 * (1 - f)), 255, 255, 255));
                 c.drawCircle(cx, cy, R * (0.34f + 0.5f * f), p);
             }
-            // kenar ölçeği
-            for (int k = -10; k <= 10; k++) {
-                float a = (float) Math.toRadians(angle(k * RANGE / 10)), ca = (float) Math.cos(a), sa = (float) Math.sin(a);
-                p.setStrokeWidth((k % 5 == 0 ? 3 : 1.5f) * dn); p.setColor(k == 0 ? Ui.GREEN : k < 0 ? BLUE : RED);
-                c.drawLine(cx + R * 0.9f * ca, cy + R * 0.9f * sa, cx + R * (k % 5 == 0 ? 1.0f : 0.96f) * ca, cy + R * (k % 5 == 0 ? 1.0f : 0.96f) * sa, p);
-            }
             rf.set(cx - R * 0.88f, cy - R * 0.88f, cx + R * 0.88f, cy + R * 0.88f);
             p.setStrokeWidth(2.5f * dn); p.setColor(Ui.GOLD); c.drawCircle(cx, cy, R * 0.88f, p);
             // ibre noktası
