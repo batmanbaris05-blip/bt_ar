@@ -123,7 +123,7 @@ public class ScanData {
     public static volatile int sens = 5;
     /** 2D/3D kabartma miktarı 0..10 (yalnız görünüm, santim ölçmez) */
     public static volatile int depth = 2;
-    static float factor() { return (float) Math.pow(1.35, sens - 5); }
+    public static float factor() { return (float) Math.pow(1.35, sens - 5); }
     /** Normal ölçeği hassasiyete göre daraltır ya da genişletir; gürültünün çok altına inmez. */
     public static float scale(float normal, float noise) { return Math.max(normal / factor(), Math.max(0.6f, noise * 1.5f)); }
 

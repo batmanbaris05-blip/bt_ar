@@ -19,7 +19,7 @@ public class PointerActivity extends Activity implements SensorEventListener {
     final MagFilter filt = new MagFilter(15, 0.12f);
     Sensor acc; final float[] grav = new float[3], gRef = new float[3]; boolean gOk; long calmSince;
     float shown = 0, peak = 0;
-    ModeRow modeRow;
+    ModeRow modeRow; TextView sensTxt;
     boolean sound = true, collecting, running; long refT0, lastBeep, refDoneAt; int refStep;
     final java.util.ArrayList<Float> ref = new java.util.ArrayList<>();
     Gauge gauge; TextView hint; Ui.RoundButton bRef, bRun, bSound, bMic; TextView runLbl; VoiceCommands voice; TextView voiceInfo; boolean voiceWanted = true;
@@ -30,6 +30,7 @@ public class PointerActivity extends Activity implements SensorEventListener {
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        SettingsSheet.load(this);                                  // kayıtlı hassasiyet
         sm = (SensorManager) getSystemService(SENSOR_SERVICE);
         mag = MagReader.sensor(sm);
 
@@ -68,6 +69,15 @@ public class PointerActivity extends Activity implements SensorEventListener {
         bar.addView(col(bStop, "Bitir"), new LinearLayout.LayoutParams(0, -2, 1f));
         root.addView(bar);
         root.addView(modeRow);                     // en altta üç küçük yuvarlak
+        LinearLayout sensRow = new LinearLayout(this); sensRow.setGravity(Gravity.CENTER);
+        TextView less = Ui.text(this, "−", 24, Color.WHITE, true), more = Ui.text(this, "+", 24, Color.WHITE, true);
+        sensTxt = Ui.text(this, "", 14, Color.WHITE, true);
+        for (TextView b2 : new TextView[]{less, more}) { b2.setGravity(Gravity.CENTER); b2.setPadding(dp(22), 0, dp(22), dp(2)); }
+        sensRow.addView(less); sensRow.addView(sensTxt); sensRow.addView(more);
+        root.addView(sensRow);
+        less.setOnClickListener(v -> setSens(ScanData.sens - 1));
+        more.setOnClickListener(v -> setSens(ScanData.sens + 1));
+        setSens(ScanData.sens);
         bSound = new Ui.RoundButton(this, Ui.RoundButton.SPEAKER, 44);
         top.addView(bSound, new FrameLayout.LayoutParams(-2, -2, Gravity.END | Gravity.CENTER_VERTICAL));
         ((FrameLayout.LayoutParams) bSound.getLayoutParams()).rightMargin = dp(54);
@@ -104,6 +114,13 @@ public class PointerActivity extends Activity implements SensorEventListener {
         if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED)
             requestPermissions(new String[]{android.Manifest.permission.RECORD_AUDIO}, 2);
     }
+
+    void setSens(int v) {
+        ScanData.sens = Math.max(1, Math.min(10, v)); SettingsSheet.save(this);
+        sensTxt.setText("Hassasiyet " + ScanData.sens);
+    }
+    /** Bunun altı "zemin" sayılır (µT): 1'de yaklaşık 2,7, 5'te 0,8, 10'da 0,3; gürültünün altına inmez */
+    float threshold() { return Math.max(Math.max(0.3f, noise * 1.2f), Math.max(0.8f, noise * 3) / ScanData.factor()); }
 
     void setMode(int m) { ScanData.mode = m; peak = 0; modeRow.paint(); }
 
@@ -161,13 +178,13 @@ public class PointerActivity extends Activity implements SensorEventListener {
         }
         boolean ok = alive();
         float d = Float.isNaN(base) ? 0 : smooth - base;
-        float thr = Math.max(0.8f, noise * 3);
+        float thr = threshold();
         boolean tilted = tilt() > 15;                      // sıfırlandığı açıdan çok farklı tutuluyor
         if (running && !tilted && !collecting) {
             if (Math.abs(d) < thr) {
                 d = 0;                                       // gürültü bandı: sıfır göster
                 if (calmSince == 0) calmSince = now;
-                if (now - calmSince > 3000 && !Float.isNaN(base)) base += (smooth - base) * 0.002f;   // yavaş kaymayı izle
+                if (Math.abs(smooth - base) < Math.max(0.8f, noise * 3) && now - calmSince > 3000 && !Float.isNaN(base)) base += (smooth - base) * 0.002f;   // yavaş kaymayı izle
             } else calmSince = 0;
             shown = shown + (d - shown) * 0.25f;
         }
@@ -177,8 +194,9 @@ public class PointerActivity extends Activity implements SensorEventListener {
         gauge.ok = ok; gauge.ready = !Float.isNaN(base); gauge.value = view; gauge.total = smooth; gauge.peak = peak;
         gauge.progress = collecting ? Math.min(1f, (now - refT0) / 3000f) : -1; gauge.noise = noise; gauge.running = running;
         gauge.done = refDoneAt > 0 && now - refDoneAt < 1800; gauge.base = base;
+        gauge.zeroBand = thr; gauge.range = RANGE / ScanData.factor();
         gauge.invalidate();
-        float zero = Math.max(0.8f, noise * 3);
+        float zero = thr;
         String t = mag == null ? "Bu telefonda manyetik sensör yok" : !ok ? "Sensör verisi gelmiyor"
                 : collecting ? "Zemin ayarlanıyor… telefonu sabit tutun"
                 : Float.isNaN(base) ? "Zemin ayarını yapın"
@@ -191,10 +209,10 @@ public class PointerActivity extends Activity implements SensorEventListener {
         String rl = running ? "Dur" : "Başlat"; if (!rl.contentEquals(runLbl.getText())) runLbl.setText(rl);
         // ses: sapma büyüdükçe hızlanan ve incelen bip
         float a = Math.abs(view);
-        if (sound && running && gauge.ready && !collecting && a > thr && now - lastBeep > Math.max(80, 650 - a * 30)) {
+        if (sound && running && gauge.ready && !collecting && a > thr && now - lastBeep > Math.max(80, 650 - a * ScanData.factor() * 30)) {
             lastBeep = now;
-            if (view > 0) Beeper.tone(1100 + Math.min(a, RANGE) * 110, 45);      // artı (kırmızı): ince, kısa
-            else Beeper.tone(260 + Math.min(a, RANGE) * 18, 110);                 // eksi (mavi): kalın, uzun
+            if (view > 0) Beeper.tone(1100 + Math.min(a * ScanData.factor(), RANGE) * 110, 45);      // artı (kırmızı): ince, kısa
+            else Beeper.tone(260 + Math.min(a * ScanData.factor(), RANGE) * 18, 110);                 // eksi (mavi): kalın, uzun
         }
         h.postDelayed(this, 50);
     }};
@@ -231,18 +249,18 @@ public class PointerActivity extends Activity implements SensorEventListener {
     static class Gauge extends View {
         static final float HALF = 135f;
         static final int BLUE = 0xFF1E7BFF, RED = 0xFFFF3B30;
-        boolean ok, ready, running, done; float base; float value, total, peak, progress = -1, noise;
+        boolean ok, ready, running, done; float zeroBand = 0.8f, range = RANGE; float base; float value, total, peak, progress = -1, noise;
         float phase; long last;
         final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
         final RectF rf = new RectF();
         Gauge(Context c) { super(c); }
 
-        static float angle(float v) { return -90 + Math.max(-1, Math.min(1, v / RANGE)) * HALF; }
+        float angle(float v) { return -90 + Math.max(-1, Math.min(1, v / range)) * HALF; }
 
         @Override protected void onDraw(Canvas c) {
             float dn = getResources().getDisplayMetrics().density;
             float cx = getWidth() / 2f, cy = getHeight() / 2f, R = Math.min(getWidth(), getHeight()) * 0.45f;
-            boolean zero = !ready || Math.abs(value) < Math.max(0.8f, noise * 3);
+            boolean zero = !ready || Math.abs(value) < zeroBand;
             int col = !ready ? 0xFF8A8278 : zero ? Ui.GREEN : value < 0 ? BLUE : RED;
             // ışıma
             p.setStyle(Paint.Style.FILL);
@@ -252,7 +270,7 @@ public class PointerActivity extends Activity implements SensorEventListener {
             p.setShader(null);
             // dışa yayılan dalgalar: sinyal güçlendikçe hızlanır
             long now = SystemClock.elapsedRealtime(); float dt = last == 0 ? 0 : Math.min(0.1f, (now - last) / 1000f); last = now;
-            if (running) phase = (phase + dt * (0.25f + Math.min(Math.abs(value), RANGE) / RANGE * 1.5f)) % 1f;
+            if (running) phase = (phase + dt * (0.25f + Math.min(Math.abs(value), range) / range * 1.5f)) % 1f;
             p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(2 * dn);
             for (int k = 0; k < 4; k++) {
                 float f = (phase + k / 4f) % 1f;
@@ -270,8 +288,9 @@ public class PointerActivity extends Activity implements SensorEventListener {
             }
             // değer
             p.setStyle(Paint.Style.FILL); p.setTextAlign(Paint.Align.CENTER); p.setFakeBoldText(true); p.setColor(Color.WHITE);
-            int n = Math.round(value);
-            String big = !ok || !ready ? "–" : n == 0 ? "0" : (n > 0 ? "+" : "−") + Math.abs(n);
+            // küçük değerler ondalıklı görünür
+            float av = Math.abs(value);
+            String big = !ok || !ready ? "–" : av < 0.05f ? "0" : (value > 0 ? "+" : "−") + (av < 10 ? String.format(TR, "%.1f", av) : String.valueOf(Math.round(av)));
             p.setTextSize(R * 0.5f); c.drawText(big, cx, cy + R * 0.17f, p);
             p.setFakeBoldText(false); p.setTextSize(R * 0.09f); p.setColor(0xFFCCCCCC);
             c.drawText(ready ? String.format(TR, "µT · zemin %.1f", base) : "µT", cx, cy + R * 0.34f, p);   // ölçülen yer değeri hep görünür
