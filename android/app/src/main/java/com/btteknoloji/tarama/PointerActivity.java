@@ -53,7 +53,6 @@ public class PointerActivity extends Activity implements SensorEventListener {
         gauge = new Gauge(this);
         root.addView(gauge, new LinearLayout.LayoutParams(-1, 0, 1f));
         modeRow = new ModeRow(this, () -> peak = 0);
-        root.addView(modeRow);
         hint = Ui.text(this, "", 16, Color.WHITE, true); hint.setGravity(Gravity.CENTER); hint.setLines(2);
         root.addView(hint);
         voiceInfo = Ui.text(this, "", 14, Color.WHITE, false); voiceInfo.setGravity(Gravity.CENTER);
@@ -68,6 +67,7 @@ public class PointerActivity extends Activity implements SensorEventListener {
         bar.addView(run, new LinearLayout.LayoutParams(0, -2, 1f));
         bar.addView(col(bStop, "Bitir"), new LinearLayout.LayoutParams(0, -2, 1f));
         root.addView(bar);
+        root.addView(modeRow);                     // en altta üç küçük yuvarlak
         bSound = new Ui.RoundButton(this, Ui.RoundButton.SPEAKER, 44);
         top.addView(bSound, new FrameLayout.LayoutParams(-2, -2, Gravity.END | Gravity.CENTER_VERTICAL));
         ((FrameLayout.LayoutParams) bSound.getLayoutParams()).rightMargin = dp(54);
@@ -124,7 +124,7 @@ public class PointerActivity extends Activity implements SensorEventListener {
         if (ArActivity.word(t, "dur")) { running = false; Toast.makeText(this, "🎤 Dur", Toast.LENGTH_SHORT).show(); return; }
         if (ArActivity.word(t, "boşluk", "bosluk")) { c = "Boşluk modu"; setMode(1); }
         else if (ArActivity.word(t, "metal")) { c = "Metal modu"; setMode(2); }
-        else if (ArActivity.word(t, "normal")) { c = "Normal mod"; setMode(0); }
+        else if (ArActivity.word(t, "genel", "normal")) { c = "Genel mod"; setMode(0); }
         else if (ArActivity.word(t, "referans", "sıfırla", "sifirla", "kalibr", "toprak", "zemin", "reset")) { c = "Referans"; startRef(); }
         else if (ArActivity.word(t, "yüksek", "yuksek", "tepe")) { c = "En yüksek sıfırlandı"; peak = 0; }
         else if (ArActivity.word(t, "sessiz")) { c = "Sessiz"; sound = false; bSound.setOff(true); }
